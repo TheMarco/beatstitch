@@ -134,6 +134,20 @@ def plain_mix(session, positions, gains):
     return out, placement
 
 
+def export_key_comparison(session, media, work):
+    """Only the incoming pitch differs. Use the desktop player's matched gains."""
+    from dataclasses import replace
+    from studio_blend_choices import prepare_choice_comparison
+    incoming = session.clips[1]
+    if not incoming.shift:
+        raise ValueError('Choose a demo with a pitch change for the key comparison.')
+    original = replace(session, clips=[session.clips[0], replace(incoming, transpose=False, semitones=0)])
+    report = prepare_choice_comparison(original, 1, incoming, work / 'cache', print)
+    for take, name in [('current', 'original'), ('draft', 'matched')]:
+        encode(Path(report['folder']) / f'{take}.wav', media / f'pitch-{name}.mp3')
+    print(f"Pitch comparison: {report['duration']:.2f} seconds at {report['listening_lufs']:.2f} LUFS")
+
+
 def main():
     media = WEB / 'media'
     data = WEB / 'data'
@@ -146,6 +160,7 @@ def main():
     positions = studio_engine.layout(session)
     with tempfile.TemporaryDirectory(prefix='beatstitch-web-') as directory:
         work = Path(directory)
+        export_key_comparison(session, media, work)
         report = studio_engine.render_session(session, work / 'beatstitch.wav', progress=print)
         gains = [min(12, -18 - djmix.meter(Path(session.tracks[c.track_id].path))['lufs']) for c in session.clips]
         plain, placement = plain_mix(session, positions, gains)

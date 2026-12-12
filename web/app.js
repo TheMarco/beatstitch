@@ -926,6 +926,49 @@
     requestTick();
   });
 
+  // Rendered by the desktop app on the same timeline with matched loudness.
+  const pitch = new SyncPlayer([
+    { id: 'original', src: 'media/pitch-original.mp3' },
+    { id: 'matched', src: 'media/pitch-matched.mp3' },
+  ], { loop: true, nominal: 30 });
+  const pitchPlay = $('#pitch-play');
+  const pitchSeek = $('#pitch-seek');
+  const pitchError = $('#pitch-error');
+  const pitchButtons = $$('[data-pitch]');
+  const pitchTime = $('#pitch-time');
+  pitchButtons.forEach(button => button.addEventListener('click', () => pitch.setVersion(button.dataset.pitch)));
+  pitchPlay.addEventListener('click', () => pitch.toggle());
+  pitchSeek.addEventListener('input', () => pitch.seek(pitchSeek.valueAsNumber));
+  pitch.on((type, value) => {
+    if (type === 'error') {
+      pitchError.textContent = audioError(value);
+      pitchError.hidden = false;
+    }
+    if (type === 'state') {
+      if (pitch.busy) pitchError.hidden = true;
+      pitchPlay.dataset.playing = String(pitch.busy);
+      setText($('span', pitchPlay), pitch.pending ? 'Cancel' : pitch.playing ? 'Pause' : 'Listen');
+    }
+    if (type === 'version') {
+      for (const button of pitchButtons) button.setAttribute('aria-pressed', String(button.dataset.pitch === value));
+    }
+    requestTick();
+  });
+  let lastPitchStep = -1;
+  tickers.add(() => {
+    const position = pitch.position;
+    const step = Math.floor(position * 10);
+    if (step === lastPitchStep) return pitch.playing;
+    lastPitchStep = step;
+    pitchSeek.value = position;
+    const elapsed = clock(position);
+    if (pitchSeek.getAttribute('aria-valuetext') !== elapsed + ' of 0:30') {
+      setText(pitchTime, elapsed + ' / 0:30');
+      pitchSeek.setAttribute('aria-valuetext', elapsed + ' of 0:30');
+    }
+    return pitch.playing;
+  });
+
   /* ------------------------------------------------------ Ear training */
 
   const lessons = MEDIA.lessons;
@@ -1110,6 +1153,10 @@
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key !== '1' && event.key !== '2') return;
     const target = event.target;
+    if (pitch.busy || (!mix.busy && !lessonPlayer().busy && $('#pitch-player').contains(target))) {
+      pitch.setVersion(event.key === '1' ? 'original' : 'matched');
+      return;
+    }
     if (target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable)) return;
     const lessonFirst = lessonPlayer().busy || (!mix.busy && (visible.get(lessonUi.root) || 0) > (visible.get(ui.player) || 0));
     if (lessonFirst) setLessonVersion(event.key === '1' ? 'a' : 'b');
@@ -1436,10 +1483,17 @@
     const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
     const agent = navigator.userAgent || '';
     let os = null;
-    if (/win/i.test(platform)) os = 'windows';
+    if (/android|iphone|ipad|ipod/i.test(agent) || (/mac/i.test(platform) && navigator.maxTouchPoints > 1)) os = null;
+    else if (/win/i.test(platform)) os = 'windows';
     else if (/linux|x11/i.test(platform) && !/android/i.test(agent)) os = 'linux';
     else if (/mac/i.test(platform)) os = 'mac';
-    if (!os) return;
+    if (!os) {
+      const label = $('[data-download-label]');
+      label.textContent = 'Desktop downloads';
+      label.closest('a').href = '#download';
+      $$('.platform').forEach(card => card.classList.remove('is-recommended'));
+      return;
+    }
     const names = { mac: 'Mac', windows: 'Windows', linux: 'Linux' };
     const card = $(`.platform[data-os="${os}"]`);
     $$('[data-download-label]').forEach(label => {

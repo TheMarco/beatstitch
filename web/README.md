@@ -27,8 +27,10 @@ QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=2 .venv/bin/python web/tools/capture_s
 the "Without" comparison (original tempos and keys, hand-aligned first downbeats,
 plain crossfade, level-matched), encodes the three listening examples and writes
 waveform data, song colors and measured kick offsets to `data/media.js`.
+It also renders the original and matched pitch samples with the desktop comparison
+engine. Both samples span the same section and share a playback clock on the site.
 `capture_screens.py` opens the same project in the app offscreen, using a temporary
-data folder, and saves the screenshots to `img/`.
+data folder, and saves the arrangement, blend editor, Next song and course to `img/`.
 
 The demo project is a 2:52 excerpt of a saved mix of two songs by Marco van Hylckama
 Vlieg: Lose Yourself In The Latent Space into Friday Night LFG, with an 8-bar blend
@@ -53,7 +55,9 @@ are custom properties on `.mark`. The hero record is the same mark, turned by
 
 The macOS, Windows and Linux cards in the download section link to the installers on
 Google Drive (search `data-os` in `index.html`). The hero button takes its label and
-link from the card that matches the visitor's OS and falls back to macOS. `og:image`,
+link from the matching desktop card. Phones, tablets and unfamiliar platforms
+link to the full download list. Check the requirements on all three cards and
+update the release notes, checksums, source tag and source archive links. `og:image`,
 `og:url` and the canonical link name `beatstitch.ai-created.com`; change them if the domain changes.
 
 `latest.json` tells the app which version is newest and where to download it. For a
