@@ -39,7 +39,9 @@ elif [[ "$2" == rubberband ]]; then
     cmake --build "$module/build-local" -j6
     cmake --install "$module/build-local"
   done
-  CXXFLAGS="$CXXFLAGS -include stddef.h" meson setup rb-cli rubberband-4.0.0 --prefix="$prefix" --buildtype=release --default-library=shared -Dresampler=libsamplerate -Dfft=vdsp -Dcmdline=enabled -Dtests=disabled -Dlv2=disabled -Dladspa=disabled -Dvamp=disabled -Djni=disabled
+  # Repeated R2 time-map renders must reproduce the cached waveform. The vDSP
+  # backend varied on identical stereo input in the 0.2.0 arm64 release checks.
+  CXXFLAGS="$CXXFLAGS -include stddef.h" meson setup rb-cli rubberband-4.0.0 --prefix="$prefix" --buildtype=release --default-library=shared -Dresampler=libsamplerate -Dfft=builtin -Dcmdline=enabled -Dtests=disabled -Dlv2=disabled -Dladspa=disabled -Dvamp=disabled -Djni=disabled
   meson compile -C rb-cli -j6
   meson install -C rb-cli
   "$prefix/bin/rubberband" --version
