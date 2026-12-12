@@ -1,20 +1,20 @@
 {
-  "version": "0.1.4",
+  "version": "0.2.0",
   "downloads": {
     "mac": {
-      "url": "https://drive.usercontent.google.com/download?id=1WrDLwCm96wrsfvaoCLlTOb7S9P-tUXcx&export=download&confirm=t",
-      "size": 346375387,
-      "sha256": "befff27838c919cd8af43ae46065816922fda04d5070547a2c3fcedf3c62d123"
+      "url": "https://drive.usercontent.google.com/download?id=16P8uH8gD6XiwDS4Ih45g1rRQhhTc1ALH&export=download&confirm=t",
+      "size": 331615786,
+      "sha256": "bf40a6083fab1ba8197afccbcda29f03d62854f2830ff74bb48fc8a5d1a67ba7"
     },
     "windows": {
-      "url": "https://drive.usercontent.google.com/download?id=13d9ZhqEbepJh_3DSVFfhhahBVN2hTXBe&export=download&confirm=t",
-      "size": 403816860,
-      "sha256": "802f32b5a4b7b09b289102bc67aa41a9cbcc4360a6756abdeacf33572a9b04ef"
+      "url": "https://drive.usercontent.google.com/download?id=1GgY02wPEd9uPk0xMmFam_8pCaZDljUZF&export=download&confirm=t",
+      "size": 409512534,
+      "sha256": "69245aa517d688e26dee3efc95b8d042e77fb9f8624546b75840f9ba70b66957"
     },
     "linux": {
-      "url": "https://drive.usercontent.google.com/download?id=1jBQslyrEjbI1ZgTswZYtvt8fz5Ybywqx&export=download&confirm=t",
-      "size": 610909351,
-      "sha256": "bdb79d273421181d99970d0474eadeefd65d963fd32e35bdc364b72ac734950e"
+      "url": "https://drive.usercontent.google.com/download?id=11XpZz0_JfufXGNlGyuX0-sQg6vX2KwAm&export=download&confirm=t",
+      "size": 610461147,
+      "sha256": "c14d411218c67c4ec73c96f00fdbeadbd4d2fd2d8f28bf7f9d8aae2a63b11ec8"
     }
   }
 }

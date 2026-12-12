@@ -93,6 +93,26 @@ def main():
         shot('app-course', window.help_window)
         window.help_window.close()
         settle()
+        # Use the same two songs as the listening example, plus the three bundled
+        # practice tracks as other candidates. Only the temporary copy changes.
+        from studio_demo import bundled_project
+        from studio_projects import read_project
+        incoming_id = window.session.clips[1].track_id
+        window.select_clip(window.session.clips[1].id)
+        window.remove_clip()
+        practice, _ = read_project(bundled_project())
+        window.session.tracks.update(practice.tracks)
+        window.refresh()
+        window.choose_next_song()
+        dialog = window.next_dialog
+        row = next(i for i, option in enumerate(dialog.options) if option.identity == incoming_id)
+        dialog.table.setCurrentCell(row, 0)
+        if dialog.options[row].shift != 2:
+            raise ValueError('The suggested pitch no longer matches the website demo.')
+        dialog.resize(860, 416)
+        shot('app-next-song', dialog)
+        dialog.reject()
+        settle()
         window.close()
         app.processEvents()
 
