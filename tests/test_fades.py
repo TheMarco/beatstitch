@@ -119,7 +119,11 @@ class FadeGestureTests(unittest.TestCase):
 
     def test_clip_body_moves_entry_and_later_songs_without_mutating_during_drag(self):
         w, v = self.w, self.v; before = copy.deepcopy(w.session.to_dict()); positions = layout(w.session)
+        # On small screens the center of this clip can be behind the fixed track controls.
+        v.center_on((positions[2]['start'] + positions[2]['end']) / (2 * djmix.SR))
         start = v.clip_rect(positions[2], 2).center().toPoint(); shift = QPoint(30, 0)  # One bar at 120 BPM.
+        self.assertLess(start.x(), v.area_width())
+        self.assertGreater((start-shift).x(), 0)
         with patch.object(w, 'job', side_effect=AssertionError('drag started processing')):
             QTest.mousePress(v.viewport(), Qt.MouseButton.LeftButton, pos=start)
             QTest.mouseMove(v.viewport(), start-shift)
