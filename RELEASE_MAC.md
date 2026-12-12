@@ -1,6 +1,6 @@
 # BeatStitch 0.2.0 Mac release
 
-The release is a native Apple Silicon application for macOS 14 or newer. Keep the
+The release is a native Apple Silicon application for macOS 15 or newer. Keep the
 application archive, matching source companion, checksums and this README together
 on the same download page. The source companion contains the application snapshot,
 covered library sources, original notices, patches and build recipes; a link to a
@@ -37,7 +37,11 @@ Unpack the application snapshot from the common source archive. Use Python 3.13.
 Apple Silicon and the supplied `requirements-release-macos.txt` for this release's
 Python dependency versions. The credits also identify optional support imports
 collected from this build environment; those may differ in a fresh environment.
-All application and model preparers are in that snapshot:
+The arm64 PySide6 extensions target macOS 15. Build the command-line audio tools
+in an isolated prefix so installed Homebrew libraries cannot raise that minimum.
+Use Xcode command-line tools, CMake, pkg-config, Meson and Ninja. Set AUDIO_SOURCES
+to an absolute folder containing the five unmodified archives listed in
+`ci/build_macos_audio.sh`, gathered from the common ZIP's component folders.
 
 ```sh
 python3.13 -m venv .venv
@@ -45,12 +49,13 @@ python3.13 -m venv .venv
 .venv/bin/python build_demo_assets.py
 .venv/bin/python build_listening_lessons.py
 .venv/bin/python rebuild_qt_cocoa.py
-.venv/bin/python build_desktop.py --check
+mkdir -p build/audio-mac
+(cd build/audio-mac && bash ../../ci/build_macos_audio.sh "$AUDIO_SOURCES" ffmpeg && bash ../../ci/build_macos_audio.sh "$AUDIO_SOURCES" rubberband)
+PATH="$PWD/build/audio-mac/prefix/bin:$PATH" .venv/bin/python build_desktop.py --check
 ```
 
-Provide FFmpeg, ffprobe and Rubber Band on the build PATH. The audio-tool sources
-and original formulae are included separately in the companion, with exact
-versions and configure/build records. The model preparers verify pinned identities;
+The recipe builds FFmpeg, ffprobe and Rubber Band with their audio dependencies.
+The model preparers verify pinned identities.
 Spleeter conversion needs NumPy, not TensorFlow. All inference runtimes are included
 by default; their weights are user-selected downloads. A developer-only offline
 edition can be built with `--bundle-models` after provisioning verified weights.
@@ -69,7 +74,7 @@ Check advanced workers using external models, never by adding them to the app:
 ## Rebuild or replace libraries
 
 The companion's REBUILD.txt, upstream archives and original formulae describe the
-native builds. All covered libraries are dynamically linked. Upstream Qt 6.11.2
+native builds. Upstream Qt 6.11.2
 and Qt for Python 6.11.2 source archives include their configure/CMake/setup build
 scripts. The separate Qt Cocoa repair includes the matching source, patch and
 standalone rebuild script. GCC 13.4.0's source and original Homebrew Darwin patch

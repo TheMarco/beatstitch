@@ -273,7 +273,8 @@ def main():
         import plistlib
         plist = destination / 'BeatStitch.app/Contents/Info.plist'
         info = plistlib.loads(plist.read_bytes())
-        info.update(CFBundleShortVersionString=VERSION, CFBundleVersion=str(BUILD_NUMBER))
+        info.update(CFBundleShortVersionString=VERSION, CFBundleVersion=str(BUILD_NUMBER),
+                    LSMinimumSystemVersion='15.0')
         plist.write_bytes(plistlib.dumps(info))
     if cocoa_plugin is not None:
         from macos_qt_patch import apply_patch

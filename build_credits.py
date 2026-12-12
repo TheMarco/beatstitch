@@ -132,6 +132,34 @@ def add_packaged_credits(destination, executable):
     return catalog
 
 
+def mac_audio_credits(tools):
+    """Read the notices installed by ci/build_macos_audio.sh in its private prefix."""
+    prefixes = {tool.parent.parent for tool in tools}
+    if len(prefixes) != 1:
+        return []
+    prefix = prefixes.pop()
+    notices = prefix / 'licenses'
+    if not (notices / 'rubberband' / 'COPYING').exists():
+        return []
+    components = (
+        ('ffmpeg', '9.0.2', 'GPL-3.0-or-later', 'https://ffmpeg.org/'),
+        ('lame', '4.0', 'LGPL-2.0-or-later', 'https://lame.sourceforge.io/'),
+        ('rubberband', '4.0.0', 'GPL-2.0-or-later', 'https://breakfastquay.com/rubberband/'),
+        ('libsamplerate', '0.2.2', 'BSD-2-Clause', 'https://libsndfile.github.io/libsamplerate/'),
+        ('libsndfile', '1.2.2', 'LGPL-2.1-or-later', 'https://libsndfile.github.io/libsndfile/'),
+    )
+    result = []
+    for name, version, license_name, url in components:
+        texts = unique_notices(read_notice(p) for p in sorted((notices / name).glob('*')) if p.is_file())
+        if not texts:
+            raise ValueError(f'Missing Mac audio notices for {name}')
+        result.append({'id': 'native:' + name, 'name': name, 'version': version,
+                       'category': 'Native audio and runtime libraries', 'credit': name + ' contributors',
+                       'purpose': 'Audio conversion, time stretching and pitch shifting',
+                       'license': license_name, 'urls': [url], 'notices': texts})
+    return result
+
+
 def native_entries():
     """Credit actual Homebrew-linked libraries, rather than every installed formula."""
     import djmix
@@ -169,7 +197,7 @@ def native_entries():
             value = line.strip().split(' (', 1)[0]
             if value.startswith(('/opt/homebrew/', '/usr/local/')):
                 pending.append(Path(value).resolve())
-    entries = []
+    entries = mac_audio_credits(tools)
     for prefix, name in sorted(formulae.items()):
         source = prefix / '.brew' / (name + '.rb')
         formula = source.read_text() if source.is_file() else ''

@@ -26,7 +26,7 @@ changes are optional. **Add to end** keeps your choice, and one Undo removes it.
 
 Quit BeatStitch and extract the entire archive for your computer.
 
-- **macOS** on Apple Silicon, macOS 14 or newer. Move BeatStitch.app into Applications.
+- **macOS** on Apple Silicon, macOS 15 or newer. Move BeatStitch.app into Applications.
 - **Windows** x64. Keep BeatStitch.exe and the _internal folder together.
 - **Linux** x64, built on Ubuntu 24.04. Keep the folder intact and run BeatStitch/BeatStitch.
 
