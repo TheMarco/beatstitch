@@ -56,6 +56,128 @@ class LibraryTests(unittest.TestCase):
         w.undo(); self.assertEqual(w.session.clips, [])
         w.redo(); self.assertEqual([c.track_id for c in w.session.clips], ['b', 'a'])
 
+    def test_welcome_search_sidebar_and_original_tempo(self):
+        w = self.w
+        self.assertTrue(w.welcome.isVisible())
+        w.sidebar_btn.click()
+        self.assertTrue(w.library_tabs.isHidden())
+        w.search_library()
+        self.assertTrue(w.library_tabs.isVisible())
+        w.search.setText('124 Alpha 9A')
+        self.assertEqual(w.library_model.ids, ['b'])
+        w.library_tools.reset.click()
+        self.assertEqual(len(w.library_model.ids), 3)
+        w.add_track('b', 0)
+        self.assertFalse(w.welcome.isVisible())
+        self.assertTrue(w.match_source_tempo.isVisible())
+        w.match_source_tempo.click()
+        self.assertEqual(w.session.target_bpm, 124)
+        w.undo()
+        self.assertEqual(w.session.target_bpm, 128)
+        w.undo()
+        self.assertTrue(w.welcome.isVisible())
+
+    def test_next_song_only_commits_the_reviewed_settings(self):
+        w = self.w
+        w.add_track('a', 0)
+        w.session.tracks['b'].key = 'Bb minor'
+        w.session.tracks['b'].cue_out = 7
+        before = copy.deepcopy(w.session.to_dict())
+        w.choose_next_song()
+        d = w.next_dialog
+        self.assertEqual(d.draft.clips[-1].track_id, 'b')
+        self.assertEqual(d.draft.clips[-1].shift, 0)
+        self.assertEqual(d.draft.clips[-1].blend_bars, 3)
+        d.search.setText('missing')
+        self.assertFalse(d.add.isEnabled())
+        self.assertFalse(d.listen.isEnabled())
+        d.search.clear()
+        d.bars.setValue(2)
+        d.pitch.click()
+        self.assertEqual(d.draft.clips[-1].shift, -1)
+        with patch.object(w, 'job') as job:
+            d.listen.click()
+        work, done = job.call_args.args
+        with patch('studio_next_song.prepare_blend', return_value={}) as prepare:
+            report = work(lambda _: None, lambda _: None)
+        heard, index = prepare.call_args.args[:2]
+        self.assertEqual(index, 1)
+        with patch('studio_next_song.OrderAudition') as audition:
+            done(report)
+            audition.return_value.player.play.assert_called_once()
+        self.assertEqual(w.session.to_dict(), before)
+        d.add.click()
+        self.assertEqual(w.session.clips, heard.clips)
+        self.assertEqual(w.session.target_bpm, heard.target_bpm)
+        w.undo()
+        self.assertEqual(w.session.to_dict(), before)
+
+    def test_next_song_uses_last_playing_key_and_curve_and_rejects_late_preview(self):
+        from studio_next_song import next_options
+        w = self.w
+        w.add_tracks(['a', 'b'], 0)
+        w.session.clips[-1].transpose = True
+        w.session.clips[-1].semitones = 1
+        w.session.tracks['c'].key = 'Ab major'  # Relative major of F minor.
+        w.session.tempo_points = [{'beat': 0, 'bpm': 128}, {'beat': 64, 'bpm': 150}]
+        w.session.tempo_enabled = True
+        w.select_clip(w.session.clips[0].id)
+        tempo, items = next_options(w.session, 6, 2)
+        self.assertEqual(tempo, 150)
+        self.assertEqual((items[0].change, items[0].shift, items[0].fit), (0, 0, 'Relative major/minor'))
+        w.session.clips[-1].outro_percussive = True
+        self.assertIn('Beats', next_options(w.session, 6, 2)[1][0].fit)
+        w.choose_next_song()
+        d = w.next_dialog
+        with patch.object(w, 'job') as job:
+            d.preview()
+        d.reject()
+        job.return_value.set.assert_called_once()
+        with patch('studio_next_song.OrderAudition') as audition:
+            job.call_args.args[1]({})
+            audition.assert_not_called()
+        self.assertEqual(len(w.session.clips), 2)
+
+    def test_real_next_key_comparison_switches_in_time_and_only_adds_on_commit(self):
+        from studio_blend_choices import prepare_choice_comparison
+        w = self.w
+        for i, identity in enumerate(('a', 'b')):
+            track = w.session.tracks[identity]
+            track.key = ('A minor', 'Bb minor')[i]
+            track.duration = track.cue_out = 8
+            track.bpm = 128
+            t = np.arange(8 * djmix.SR) / djmix.SR
+            tone = .08 * np.sin(2 * np.pi * (220 * 2 ** (i / 12)) * t)
+            sf.write(track.path, np.column_stack((tone, tone)), djmix.SR)
+        w.add_track('a', 0)
+        before = copy.deepcopy(w.session.to_dict())
+        w.choose_next_song()
+        dialog = w.next_dialog
+        dialog.bars.setValue(2)
+        self.assertTrue(dialog.compare.isVisible())
+        with patch.object(w, 'job') as job:
+            dialog.compare.click()
+        run, done = job.call_args.args
+        with patch('studio_next_song.prepare_choice_comparison', wraps=prepare_choice_comparison) as renderer:
+            report = run(lambda _: None, lambda _: None)
+            original, index, shifted = renderer.call_args.args[:3]
+            self.assertEqual((original.clips[index].shift, shifted.shift), (0, -1))
+            self.assertTrue(run(lambda _: None, lambda _: None)['cached'])
+        with patch('studio_next_song.BlendComparison.refresh_output'):
+            done(report)
+        ab = dialog.audition
+        ab.player.seek(2800)
+        ab.choices.buttons()[1].click()
+        self.assertEqual(ab.player.position(), 2800)
+        self.assertEqual(ab.apply.text(), 'Use shifted pitch')
+        ab.apply.click()
+        self.assertEqual(w.session.to_dict(), before)
+        self.assertEqual(dialog.draft.clips[-1], shifted)
+        dialog.add.click()
+        self.assertEqual(w.session.clips[-1], shifted)
+        w.undo()
+        self.assertEqual(w.session.to_dict(), before)
+
     def test_find_matches_includes_relative_major_without_transposing(self):
         w = self.w
         w.session.tracks['b'].key = 'C major'
@@ -375,6 +497,10 @@ class LibraryTests(unittest.TestCase):
         for kind, expected in [('key', ['a', 'b']), ('tempo', ['a', 'b']), ('used', ['a']), ('analysis', [])]:
             w.library_tools.filter.setCurrentIndex(w.library_tools.filter.findData(kind))
             self.assertEqual(w.library_model.ids, expected)
+        w.library_tools.filter.setCurrentIndex(w.library_tools.filter.findData('tempo'))
+        w.mix_review.tempo_limit.setValue(2)
+        self.assertEqual(w.library_model.ids, ['a'])
+        self.assertIn('2%', w.library_tools.filter.currentText())
         Path(w.session.tracks['c'].path).unlink()
         w.library_tools.filter.setCurrentIndex(w.library_tools.filter.findData('missing'))
         self.assertEqual(w.library_model.ids, ['c'])

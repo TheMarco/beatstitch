@@ -393,12 +393,16 @@ class DesktopControlsTests(unittest.TestCase):
             w.job_progress(worker, 'Reusing cached audio · Song')
             self.assertIn('Reusing cached audio', w.job_text.text_full())
             self.assertEqual(w.job_reason.text(), 'This version is not prepared yet.')
+            self.assertEqual(w.processing_dialog.reason.text(), w.job_reason.text())
+            self.assertEqual(w.processing_dialog.detail.text(), w.job_text.text_full())
+            self.assertTrue(w.processing_dialog.timer.isActive())
             w.cancel_job()
             self.assertTrue(cancel.is_set())
             self.assertIn('Stopping safely', w.job_text.text_full())
             worker.signals.error.emit('Operation cancelled.')
             worker.signals.finished.emit()
             self.assertTrue(w.job_area.isHidden())
+            self.assertFalse(w.processing_dialog.timer.isActive())
         finally:
             w.jobs.clear(); w.update_job_flags()
 

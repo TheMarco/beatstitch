@@ -1,4 +1,6 @@
-# BeatStitch 0.1.4
+# BeatStitch 0.2.0
+
+[What's new and how to install this release](RELEASE-0.2.0.md)
 
 A native **Qt / PySide6 desktop application** for arranging EDM mixes. No browser,
 webview, server, or online audio service is required. The code supports macOS,
@@ -82,10 +84,10 @@ start hidden, answers are saved separately, and revealing results records exposu
 It changes no mix or installed detector settings. See [the pilot instructions](DETECTOR_PILOT.md).
 These development predictions do not establish accuracy or calibrated confidence.
 
-On this Mac, double-click `Launch BeatStitch.command` to open the app and restore
-the current session from `outputs/studio`. A packaged app is built at
-`dist/BeatStitch.app`; its default project storage is the operating system's local
-application-data directory. Use **File > Open** to open an existing `.djmix` file.
+On macOS, `Launch BeatStitch.command` prefers the packaged app in `dist`.
+Use `Launch BeatStitch Preview.command` to try the working copy with its own
+autosave and preferences in `outputs/preview`. Use **File > Open** for an existing
+`.djmix` project or **Try the 3-song demo** to practice with the bundled music.
 
 The current example arrangement is stored at `outputs/studio/autosave.djmix`.
 Projects reference original audio paths rather than copying music into the project.
@@ -137,10 +139,17 @@ manual pitch, timing correction and drum-only flags. **More settings…** opens 
 same view for the selected song. Switching views changes no audio settings,
 selection, playhead or prepared previews, and the preference survives restart.
 
-**Mix guide** above the arrangement (also in File) provides a guided path: check
+**Next song…** (Cmd/Ctrl+J) compares unused tracks with the last song's playing key
+and the ending tempo. Choose an overlap, listen with or without a suggested pitch
+shift, then add the track in one undoable step. **Filter by key** compares original
+keys with the selected song instead. Cmd/Ctrl+F searches songs, BPM and keys.
+Cmd/Ctrl+B hides or restores the sidebar.
+
+**Mix guide** above the arrangement (also in File) carries over selected songs. Check
 two or more songs, audition originals, review common tempo and an overlap stepper,
 then hear a proposed order before **Create mix** or **Replace arrangement**. The
-draft uses library cues and original keys; it does not copy existing clip edits.
+draft starts with library cues and original keys. Optional **Try key changes** in
+the planner previews small shifts across the proposed order before applying.
 Cancel preserves the arrangement. Imported songs stay in the library. Applying is
 one Undo action, including any source BPM values entered for the selected songs.
 The final step links to blend-by-blend review, whole-mix listening and export.
@@ -295,7 +304,7 @@ ordinary linked project; create another portable copy to copy its media too.
    it again. Use **Detect key** first if no usable estimate is saved. Pitch edits
    take effect on the next preview or render, not during current playback.
    The library's Listen button always plays the original recording.
-   **Find next songs** beside Play in key shows compatible library songs at their
+   **Filter by key** beside Play in key shows compatible library songs at their
    original pitch. It clears search/collection restrictions and selects the key
    filter; **All songs** restores the full list. Selecting a candidate explains
    the relationship in words. A minor and C major are relative keys and need no

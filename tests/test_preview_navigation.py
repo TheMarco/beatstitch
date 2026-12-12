@@ -87,6 +87,7 @@ class PreviewNavigationTests(unittest.TestCase):
         apply = Mock()
         d = BlendComparison(self.host.session, draft, 2, {}, self.report, 'system', 0, apply, self.host)
         self.addCleanup(d.close); self.addCleanup(d.player.close)
+        self.assertEqual(d.view.fade_handles(), [])
         self.navigate(d, d.seek, d.player, d.position_changed)
         d.player.seek(6000); d.choices.buttons()[1].setChecked(True)
         self.assertEqual(d.player.variant, 'draft'); self.assertEqual(d.player.position(), 6000)

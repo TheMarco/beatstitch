@@ -73,8 +73,8 @@ LESSONS = (
     playhead, the marker showing where main playback will start.
 
     **Song details** describe the selected clip. **Start** and **End** choose which
-    part of the recording to keep. **Keeping the original key** reports its pitch
-    choice. **More settings…** reveals exact values and advanced controls.
+    part of the recording to keep. **Play in key** shows the pitch choice.
+    **More settings…** reveals exact values and advanced controls.
 
     **Transition** describes two neighboring clips. Check its pair number and both
     names before editing. The incoming clip owns the overlap with the previous one:
@@ -205,7 +205,9 @@ LESSONS = (
 
     ## Or arrange directly
 
-    Double-click a library row or drag it onto the arrangement. Add the next song,
+    Double-click a library row or drag it onto the arrangement. Choose **Next song…**
+    to hear the next blend before adding anything. If **Compare keys A/B** appears,
+    switch between original and shifted pitch while listening. Pick a pitch, add the song,
     then select its incoming transition. Multi-select with {MOD}-click, or Shift for
     a range, to add several in the library's displayed order. You can move selected
     clips earlier or later and ask **Suggest order** for another reviewable proposal.

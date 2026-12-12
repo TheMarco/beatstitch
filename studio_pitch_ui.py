@@ -116,7 +116,7 @@ class PlayKey(QWidget):
         self.listen = QPushButton('Listen to blend')
         self.listen.clicked.connect(host.listen_pitch)
         self.listen.setMinimumHeight(28)
-        self.matches = QPushButton('Find next songs')
+        self.matches = QPushButton('Filter by key')
         self.matches.clicked.connect(host.show_compatible_songs)
         self.matches.setMinimumHeight(28)
         self.matches.setToolTip('Continue from this song’s playing key, including its pitch shift: find library songs '

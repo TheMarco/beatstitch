@@ -13,28 +13,15 @@ import soundfile as sf
 import djmix
 from studio_ab_audio import ABMixer, ABTransport, RATE
 from studio_cache import AudioCache, digest, source_signature
-from studio_engine import layout, render_session
+from studio_engine import layout, preview_range as pair_range, render_session
 from studio_timing import mapping, RENDER_VERSION
 from studio_storage import managed_cache
-
-
-def pair_range(session, index):
-    """Four bars of context where possible, excluding other transitions."""
-    positions = layout(session)
-    if not 0 < index < len(positions):
-        raise djmix.MixError("Choose a transition between two songs.")
-    outgoing, incoming = positions[index - 1:index + 1]
-    context = round(4 * 240 / session.target_bpm * djmix.SR)
-    left = outgoing['start'] + outgoing['incoming']
-    right = positions[index + 1]['start'] if index + 1 < len(positions) else incoming['end']
-    return (max(left, incoming['start'] - context),
-            min(right, outgoing['end'] + context))
 
 
 @managed_cache
 def prepare_blend(session, index, cache_dir, progress=lambda message: None):
     positions = layout(session)
-    start, end = pair_range(session, index)
+    start, end = pair_range(session, index, positions)
     cache = AudioCache(cache_dir)
     ingredients = []
     for clip in session.clips[index - 1:index + 1]:

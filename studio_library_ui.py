@@ -53,6 +53,10 @@ class LibraryTools(QWidget):
         column.addLayout(actions)
         self.hint = QLabel(); self.hint.setWordWrap(True); self.hint.setProperty('role', 'small')
         result_row = QHBoxLayout(); result_row.addWidget(self.hint, 1)
+        self.reset = QPushButton('Clear filters')
+        self.reset.setToolTip('Show all songs by clearing Search, the collection and the library filter.')
+        self.reset.clicked.connect(self.clear_filters)
+        result_row.addWidget(self.reset)
         self.results = QPushButton('Results…'); self.results.clicked.connect(studio.show_library_batch_results)
         self.results.setToolTip('Read the latest batch result for every selected song and retry unfinished checks.')
         self.results.setProperty('helpTopic', 'library'); result_row.addWidget(self.results)
@@ -63,6 +67,8 @@ class LibraryTools(QWidget):
             control.setAccessibleDescription(control.toolTip())
 
     def refresh(self):
+        limit = self.studio.library_model.tempo_limit
+        self.filter.setItemText(self.filter.findData('tempo'), f'Within {limit:g}% of mix tempo')
         chosen = self.collection.currentData()
         blocker = QSignalBlocker(self.collection)
         self.collection.clear(); self.collection.addItem('All collections', '')
@@ -73,6 +79,9 @@ class LibraryTools(QWidget):
 
     def update_selection(self):
         identities = self.studio.library.selected_ids()
+        if hasattr(self.studio, 'welcome') and not self.studio.session.clips:
+            self.studio.welcome.refresh()
+        self.reset.setVisible(bool(self.studio.search.text() or self.collection.currentData() or self.filter.currentData() != 'all'))
         model = self.studio.library_model
         current = self.studio.session.tracks.get(self.studio.library.current_id())
         key_text = ''
@@ -111,7 +120,7 @@ class LibraryTools(QWidget):
         self.detect.setEnabled(bool(identities) and not self.studio.jobs)
         self.remove.setEnabled(bool(identities) and not self.studio.jobs)
         arranged = any(c.track_id in identities for c in self.studio.session.clips)
-        self.remove.setText('Remove + mix' if arranged else 'Remove songs')
+        self.remove.setText('Remove from both' if arranged else 'Remove songs')
         self.remove.setAccessibleName('Remove selected songs from library and mix' if arranged else 'Remove selected songs from library')
         self.results.setVisible(bool(getattr(self.studio, 'last_library_batch', None)))
         self.results.setEnabled(not self.studio.jobs)
@@ -129,6 +138,14 @@ class LibraryTools(QWidget):
         else:
             text = f'{modifier}-click to pick songs; Shift-click for a range.'
         self.hint.setText(text)
+
+    def clear_filters(self):
+        with QSignalBlocker(self.studio.search), QSignalBlocker(self.filter), QSignalBlocker(self.collection):
+            self.studio.search.clear()
+            self.collection.setCurrentIndex(0)
+            self.filter.setCurrentIndex(0)
+        self.studio.refresh_library()
+        self.studio.library.setFocus()
 
     def add_selected(self):
         self.studio.add_tracks(self.studio.library.selected_ids(), len(self.studio.session.clips))

@@ -38,7 +38,7 @@ from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QFont, QIcon,
 from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
                                QLineEdit, QMainWindow, QMenu, QProgressBar, QPushButton, QSlider, QSplitter,
-                               QStackedWidget, QTabWidget, QToolButton, QVBoxLayout, QWidget)
+                               QScrollArea, QSizePolicy, QStackedWidget, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 import djmix
 import studio_theme as T
@@ -195,6 +195,7 @@ class Studio(QMainWindow):
         self.separation_dialog = None
         self.lessons_dialog = None
         self.order_dialog = None
+        self.next_dialog = None
         self.guide_dialog = None
         self.cue_review = None
         self.help_window = None
@@ -209,8 +210,9 @@ class Studio(QMainWindow):
         self.output_preference = self.prefs.get("audio_output", "system")
         self.setWindowTitle("BeatStitch")
         self.setWindowIcon(QIcon(str(ROOT / 'assets/about/beatstitch-icon.png')))
-        self.resize(1520, 940)
-        self.setMinimumSize(1200, 760)
+        self.setMinimumSize(1024, 640)
+        screen = self.screen().availableGeometry()
+        self.resize(min(1520, screen.width()), min(940, screen.height() - 40))
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(3)
         self.audio = QAudioOutput(self)
@@ -240,12 +242,14 @@ class Studio(QMainWindow):
         self.restore_session(project)
         self.refresh()
         QTimer.singleShot(0, self.timeline.fit)
-        self.timeline.setFocus()
+        (self.timeline if self.session.clips else self.welcome.start).setFocus()
         self.load_bands()
         self.update_storage_pins()
         self.storage.prune()
 
     def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.Resize and watched is self.output_button:
+            self.update_route_label()
         if getattr(getattr(self, 'processing_dialog', None), 'active', False):
             return super().eventFilter(watched, event)
         # Destructive arrangement shortcuts must not act on a different focused panel.
@@ -352,25 +356,33 @@ class Studio(QMainWindow):
         root = QWidget()
         self.setCentralWidget(root)
         column = QVBoxLayout(root)
-        column.setContentsMargins(4, 4, 4, 0)
-        column.setSpacing(4)
+        column.setContentsMargins(6, 6, 6, 0)
+        column.setSpacing(5)
         column.addWidget(self.build_control_bar())
         column.addWidget(self.build_work_banner())
         self.review_strip = self.build_review_strip()
         column.addWidget(self.review_strip)
+        self.notice = Notice()
+        column.addWidget(self.notice)
         work = QSplitter(Qt.Orientation.Vertical)
         work.setChildrenCollapsible(False)
-        work.setHandleWidth(4)
+        work.setHandleWidth(6)
         work.addWidget(self.build_arrangement())
-        work.addWidget(self.build_detail())
+        self.detail_scroll = QScrollArea()
+        self.detail_scroll.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.detail_scroll.setWidgetResizable(True)
+        self.detail_scroll.setAccessibleName('Selected song and transition settings')
+        self.detail_scroll.setWidget(self.build_detail())
+        self.detail_scroll.setMinimumHeight(210)
+        work.addWidget(self.detail_scroll)
         work.setStretchFactor(0, 1)
         work.setStretchFactor(1, 0)
-        work.setSizes([574, 286])
+        work.setSizes([480, 366])
         body = QSplitter(Qt.Orientation.Horizontal)
         body.setChildrenCollapsible(False)
-        body.setHandleWidth(4)
+        body.setHandleWidth(6)
         self.library_tabs = QTabWidget()
-        self.library_tabs.setMinimumWidth(250)
+        self.library_tabs.setMinimumWidth(282)
         self.library_tabs.addTab(self.build_browser(), "Library")
         self.mix_review = MixReview(self.prefs.get("preferred_tempo_change", 6), self.prefs.get("suggested_pitch_limit", 2))
         self.mix_review.limitsChanged.connect(self.change_suggestion_limits)
@@ -378,21 +390,42 @@ class Studio(QMainWindow):
         self.library_tabs.addTab(self.mix_review, "Mix review")
         self.library_tabs.setTabToolTip(1, "Persistent checks and suggestions for tempo, key, timing and missing source files. Nothing changes until you choose an action.")
         body.addWidget(self.library_tabs)
-        body.addWidget(work)
+        from studio_welcome import Welcome
+        self.workspace = QStackedWidget()
+        self.workspace.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.welcome = Welcome(self)
+        self.demo_btn = self.welcome.demo
+        self.downloads_btn = self.welcome.downloads
+        self.workspace.addWidget(self.welcome)
+        self.workspace.addWidget(work)
+        body.addWidget(self.workspace)
         body.setStretchFactor(0, 0)
         body.setStretchFactor(1, 1)
-        body.setSizes([300, 1212])
+        body.setSizes([334, 1172])
         column.addWidget(body, 1)
         column.addWidget(self.build_status_bar())
 
     def build_control_bar(self):
         bar = QFrame()
         bar.setObjectName("controlBar")
-        bar.setFixedHeight(40)
+        bar.setFixedHeight(48)
         row = QHBoxLayout(bar)
         row.setContentsMargins(8, 0, 8, 0)
         row.setSpacing(6)
-        self.tempo = ValueBox(20, 300, step=1, fine=.01, decimals=2, width=74, height=26, font_size=15)
+        self.brand = QToolButton()
+        self.brand.setIcon(self.windowIcon())
+        self.brand.setIconSize(QSize(30, 30))
+        self.brand.setToolTip('About BeatStitch')
+        self.brand.setAccessibleName(self.brand.toolTip())
+        self.brand.clicked.connect(self.show_about)
+        row.addWidget(self.brand)
+        self.sidebar_btn = tool_button('sidebar', 'Hide library and Mix review (Ctrl/Cmd+B)', self.toggle_sidebar, 17)
+        row.addWidget(self.sidebar_btn)
+        self.undo_btn = tool_button('undo', 'Undo', self.undo, 17)
+        self.redo_btn = tool_button('redo', 'Redo', self.redo, 17)
+        row.addWidget(self.undo_btn)
+        row.addWidget(self.redo_btn)
+        self.tempo = ValueBox(20, 300, step=1, fine=.01, decimals=2, width=74, height=30, font_size=15)
         self.tempo.setToolTip("Project tempo. Drag up or down (Shift for hundredths) or double-click to type. "
                               "Every song is stretched to it; keys stay as they are.")
         self.tempo.setAccessibleName("Project tempo in BPM")
@@ -425,25 +458,31 @@ class Studio(QMainWindow):
         self.time_label.setFont(T.font(15, QFont.Weight.Medium, tabular=True))
         self.time_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.time_label.setMinimumWidth(78)
+        for lcd in (self.position_label, self.time_label, self.time_signature):
+            lcd.setFixedHeight(30)
         self.time_label.setToolTip("Playhead position in minutes and seconds")
         row.addWidget(self.position_label)
         row.addWidget(self.time_label)
         row.addSpacing(8)
         self.source_label = ElidedLabel("Nothing rendered yet")
         self.source_label.setProperty("role", "small")
-        self.source_label.setFixedWidth(210)
-        row.addWidget(self.source_label)
-        row.addStretch(1)
+        self.source_label.setMinimumWidth(76)
+        self.source_label.setMaximumWidth(212)
+        row.addWidget(self.source_label, 3)
         self.meter = LevelMeter()
         row.addWidget(self.meter)
         row.addSpacing(6)
         self.output_button = tool_button("speaker", "Audio output", size=16)
+        self.output_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.output_button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.output_button.setMinimumWidth(40)
+        self.output_button.setMaximumWidth(174)
         self.output_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.output_menu = QMenu(self)
         self.output_button.setMenu(self.output_menu)
         self.output_group = QActionGroup(self)
         self.output_group.setExclusive(True)
-        row.addWidget(self.output_button)
+        row.addWidget(self.output_button, 3)
         self.volume = QSlider(Qt.Orientation.Horizontal)
         self.volume.setRange(0, 100)
         self.volume.setValue(int(self.prefs.get("volume", 70)))
@@ -454,18 +493,22 @@ class Studio(QMainWindow):
         row.addWidget(self.volume)
         row.addSpacing(8)
         self.export_btn = button("Export…", self.export_mix, None, "export")
-        self.export_btn.setToolTip("Render the whole mix to a WAV file (Cmd+E)")
+        self.export_btn.setToolTip("Export the mix as WAV, FLAC or MP3 (Ctrl/Cmd+E)")
         self.mastering_btn = button('Mastering: Off…', self.show_mastering)
         self.mastering_btn.setToolTip('Open optional final mastering settings and volume-matched A/B listening. Applying a choice affects whole-mix playback and export. Unchanged songs are reused.')
         self.mastering_btn.setProperty('helpTopic', 'automatic-mastering')
         row.addWidget(self.mastering_btn)
+        self.save_btn = button('Save', self.save_project)
+        self.save_btn.setToolTip('Save the editable project. Export creates a playable audio file.')
+        self.save_btn.setProperty('helpTopic', 'projects')
+        row.addWidget(self.save_btn)
         row.addWidget(self.export_btn)
         return bar
 
     def transport_button(self, icon, tooltip, callback):
         widget = tool_button(icon, tooltip, callback, 14)
         widget.setProperty("role", "transport")
-        widget.setFixedSize(32, 26)
+        widget.setFixedSize(36, 30)
         return widget
 
     def build_browser(self):
@@ -485,7 +528,8 @@ class Studio(QMainWindow):
         header.addWidget(self.help_button("library", "Library and importing"))
         column.addLayout(header)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search")
+        self.search.setPlaceholderText("Search songs, BPM or key")
+        self.search.setAccessibleName("Search the library")
         self.search.addAction(T.icon("search", T.TEXT_3, 12), QLineEdit.ActionPosition.LeadingPosition)
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda _: self.refresh_library())
@@ -497,16 +541,18 @@ class Studio(QMainWindow):
         self.library = LibraryTable(self.library_model)
         self.library.addRequested.connect(lambda identity: self.add_track(identity, len(self.session.clips)))
         self.library.addManyRequested.connect(lambda identities: self.add_tracks(identities, len(self.session.clips)))
-        self.library.filesDropped.connect(lambda paths: self.import_paths(self.audio_files([Path(p) for p in paths])))
+        self.library.filesDropped.connect(self.import_dropped)
         self.library.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.library.customContextMenuRequested.connect(self.library_menu)
         self.library.removeRequested.connect(self.remove_library_selected)
         self.library.selectionModel().currentChanged.connect(lambda *_: self.library_selected())
-        self.library.selectionModel().selectionChanged.connect(lambda *_: self.library_tools.update_selection())
+        self.library.selectionModel().selectionChanged.connect(self.library_tools.update_selection)
         column.addWidget(self.library, 1)
         self.preview_strip = BrowserPreview(self.bands)
         column.addWidget(self.preview_strip)
         self.source_audition = SourceAudition()
+        self.preview_strip.seekRequested.connect(self.source_audition.cue_at)
+        self.source_audition.positionChanged.connect(self.preview_strip.set_position)
         self.source_audition.output.setVolume(self.volume.value() / 100)
         self.source_audition.aboutToPlay.connect(self.pause_for_source)
         self.source_audition.failed.connect(lambda message: self.notify(message, "error"))
@@ -515,10 +561,9 @@ class Studio(QMainWindow):
         tools.setSpacing(4)
         self.import_btn = button("Add folder…", self.import_folder, None, "folder")
         self.files_btn = button("Add files…", self.import_files, None, "plus")
-        tools.addWidget(self.import_btn)
-        tools.addWidget(self.files_btn)
-        tools.addStretch(1)
-        column.addLayout(tools)
+        tools.addWidget(self.files_btn, 1)
+        tools.addWidget(self.import_btn, 1)
+        column.insertLayout(1, tools)
         return pane
 
     def build_arrangement(self):
@@ -532,9 +577,9 @@ class Studio(QMainWindow):
         header.setSpacing(2)
         header.addWidget(label("Arrangement", "boxTitle"))
         header.addSpacing(8)
-        self.arrangement_summary = label("", "small")
-        header.addWidget(self.arrangement_summary)
-        header.addStretch(1)
+        self.arrangement_summary = ElidedLabel()
+        self.arrangement_summary.setProperty("role", "small")
+        header.addWidget(self.arrangement_summary, 1)
         self.advanced_toggle = toggle('Advanced controls', 'Show exact source, pitch, timing and drum-only controls. Your mix, waveforms and prepared audio stay unchanged.')
         self.advanced_toggle.setProperty('helpTopic', 'workspace')
         self.advanced_toggle.toggled.connect(self.set_advanced_mode)
@@ -545,6 +590,10 @@ class Studio(QMainWindow):
         header.addWidget(self.guide_btn)
         self.order_btn = button("Suggest order", self.propose_order, "ghost", "order")
         header.addWidget(self.order_btn)
+        self.next_song_btn = button("Next song…", self.choose_next_song, "normal", "plus")
+        self.next_song_btn.setToolTip("Hear how unused library songs blend with the end of this mix. Review tempo and optional pitch changes before adding one.")
+        self.next_song_btn.setProperty("helpTopic", "planning")
+        header.addWidget(self.next_song_btn)
         header.addSpacing(6)
         self.timeline = Timeline(self.session, self.bands, self.meter)
         header.addWidget(tool_button("minus", "Zoom out (Cmd+-)", lambda: self.timeline.zoom(1 / 1.5)))
@@ -552,11 +601,6 @@ class Studio(QMainWindow):
         header.addWidget(tool_button("fit", "Fit the whole mix (Cmd+0)", self.timeline.fit))
         header.addWidget(self.help_button("arrangement", "Arranging a mix"))
         column.addLayout(header)
-        self.notice = Notice()
-        holder = QHBoxLayout()
-        holder.setContentsMargins(6, 0, 6, 4)
-        holder.addWidget(self.notice)
-        column.addLayout(holder)
         self.overview = Overview(self.timeline)
         self.overview.navigate.connect(self.navigate)
         column.addWidget(self.overview)
@@ -564,6 +608,7 @@ class Studio(QMainWindow):
         column.addWidget(self.timeline, 1)
         self.timeline.trackDropped.connect(self.add_track)
         self.timeline.tracksDropped.connect(self.add_tracks)
+        self.timeline.filesDropped.connect(self.import_dropped)
         self.timeline.clipMoved.connect(self.move_clip)
         self.timeline.selected.connect(self.select_clip)
         self.timeline.seekRequested.connect(self.seek_timeline)
@@ -607,25 +652,7 @@ class Studio(QMainWindow):
         row.setContentsMargins(6, 6, 6, 6)
         row.setSpacing(6)
         self.clip_stack = QStackedWidget()
-        empty = QWidget()
-        empty_column = QVBoxLayout(empty)
-        empty_column.addStretch(1)
-        hint = label("Add songs to the library, then drag them onto the arrangement.\n"
-                     "Select a clip to edit it. Select the incoming song to preview its transition.", "secondary", True)
-        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_column.addWidget(hint)
-        empty_column.addWidget(button("Make your first mix", self.start_mix_guide),
-                               0, Qt.AlignmentFlag.AlignCenter)
-        self.demo_btn = button('Try a demo mix', self.open_demo)
-        self.demo_btn.setToolTip('Open an editable three-song mix with included demo music. No downloads or imports needed. Unsaved work is kept in Projects → Recovery copies.')
-        self.demo_btn.setProperty('helpTopic', 'demo')
-        empty_column.addWidget(self.demo_btn, 0, Qt.AlignmentFlag.AlignCenter)
-        self.downloads_btn = button('Optional feature downloads · 125 MB recommended', self.show_downloads)
-        self.downloads_btn.setToolTip('Choose beat, key and voice/drum detectors, or skip them and use manual controls. Vocal removal and the large advanced detector are separate optional choices. No download starts until you choose it.')
-        self.downloads_btn.setProperty('helpTopic', 'downloads')
-        empty_column.addWidget(self.downloads_btn, 0, Qt.AlignmentFlag.AlignCenter)
-        empty_column.addStretch(1)
-        self.clip_stack.addWidget(empty)
+        self.clip_stack.addWidget(label('Select a song in the arrangement to edit it.', 'secondary', True))
         self.clip_editor = QWidget()
         boxes = QHBoxLayout(self.clip_editor)
         boxes.setContentsMargins(0, 0, 0, 0)
@@ -638,7 +665,8 @@ class Studio(QMainWindow):
         boxes.addWidget(self.build_display_box(), 1)
         self.clip_stack.addWidget(self.clip_editor)
         row.addWidget(self.clip_stack, 1)
-        row.addWidget(self.build_transition_box())
+        self.transition_panel = self.build_transition_box()
+        row.addWidget(self.transition_panel)
         return detail
 
     def build_clip_box(self):
@@ -804,7 +832,7 @@ class Studio(QMainWindow):
             control.setText(text)
             control.setToolTip(f"Zoom to the {text.lower()} cue")
             control.setAccessibleName(control.toolTip())
-            control.setFixedSize(34, 20)
+            control.setFixedSize(43 if text == 'Start' else 35, 22)
             control.clicked.connect(callback)
             navigation.addWidget(control)
         navigation.addStretch(1)
@@ -812,7 +840,8 @@ class Studio(QMainWindow):
         self.protect_btn.setAccessibleName('Protect a passage of this song')
         self.protect_btn.setToolTip('Mark a vocal, build, drop or favorite passage to keep complete and outside both blends. Opens a reviewable draft; nothing changes until Apply.')
         self.protect_btn.setProperty('helpTopic', 'protection')
-        navigation.addWidget(self.protect_btn)
+        strip_row.addWidget(self.protect_btn)
+        strip.setFixedHeight(31)
         for icon, hint, callback in (("minus", "Zoom out of the song", self.cue_editor.zoom_out),
                                      ("plus", "Zoom into the song", self.cue_editor.zoom_in),
                                      ("fit", "Fit the whole song", self.cue_editor.fit)):
@@ -823,7 +852,7 @@ class Studio(QMainWindow):
         return frame
 
     def build_transition_box(self):
-        frame, strip, strip_row, body = self.box(width=280)
+        frame, strip, strip_row, body = self.box(width=294)
         self.transition_title = label("Transition", "boxTitle")
         strip_row.addWidget(self.transition_title)
         strip_row.addStretch(1)
@@ -917,19 +946,26 @@ class Studio(QMainWindow):
         drums.setContentsMargins(0, 0, 0, 0)
         details.addWidget(self.advanced_transition_fields)
         body.addWidget(self.transition_details)
-        self.transition_empty = label("Add a second song to the arrangement to create a transition.", "hint", True)
+        self.transition_empty = label("Choose a second song. You can listen to the blend before adding it.", "secondary", True)
         body.addWidget(self.transition_empty)
-        body.addStretch(1)
+        self.match_source_tempo = button('Use song tempo', self.use_opening_tempo)
+        self.match_source_tempo.setToolTip("Set the project BPM to the first song’s source tempo. Later songs will follow the project BPM. Undo restores the previous tempo.")
+        self.match_source_tempo.setProperty('helpTopic', 'tempo')
+        body.addWidget(self.match_source_tempo)
+        self.next_pick = button("Choose next song…", self.choose_next_song, "primary")
+        self.next_pick.setProperty("helpTopic", "planning")
+        self.next_pick.setToolTip("Compare unused library songs with the last song, then try a transition without changing your mix.")
+        body.addWidget(self.next_pick)
         actions = QHBoxLayout()
         actions.setSpacing(4)
         self.preview_btn = button("Listen to blend", self.preview, "primary", "play")
-        self.preview_btn.setToolTip("Render this blend with four bars either side, then play it (P)")
+        self.preview_btn.setToolTip("Play or pause this pair with up to four bars on either side (P). Adjacent blends are excluded.")
         self.render_btn = button("Play mix", self.toggle_play)
         self.render_btn.setToolTip("Render the whole arrangement so you can play and seek anywhere (Cmd+R)")
         actions.addWidget(self.preview_btn)
         actions.addWidget(self.render_btn)
         actions.addStretch(1)
-        body.addLayout(actions)
+        body.insertLayout(0, actions)
         self.edit_blend_btn = button("Open blend editor", self.edit_blend)
         self.edit_blend_btn.setToolTip("Try overlap, bass, level balancing, filter/echo and pitch alternatives with both real waveforms. Compare current and draft "
                                        "at matched listening levels without restarting, then apply the version you prefer.")
@@ -951,12 +987,13 @@ class Studio(QMainWindow):
         listening.addWidget(self.loop_blend)
         listening.addWidget(self.review_btn)
         body.addLayout(listening)
-        self.listening_notes_btn = button('Listening notes…', self.show_listening_notes)
+        self.listening_notes_btn = button('Notes…', self.show_listening_notes)
         self.listening_notes_btn.setToolTip('Optional checklist for beats, harmony and competing voices or melodies. '
                                            'Save your own judgments with the project. Notes never change audio or become detector scores.')
         self.listening_notes_btn.setAccessibleDescription(self.listening_notes_btn.toolTip())
         self.listening_notes_btn.setProperty('helpTopic', 'transitions')
-        body.addWidget(self.listening_notes_btn)
+        listening.addWidget(self.listening_notes_btn)
+        body.addStretch(1)
         return frame
 
     def build_review_strip(self):
@@ -1014,7 +1051,7 @@ class Studio(QMainWindow):
     def build_status_bar(self):
         bar = QFrame()
         bar.setObjectName("statusBar")
-        bar.setFixedHeight(24)
+        bar.setFixedHeight(30)
         row = QHBoxLayout(bar)
         row.setContentsMargins(6, 0, 4, 0)
         row.setSpacing(8)
@@ -1243,6 +1280,8 @@ class Studio(QMainWindow):
         self.act_later = add(edit, "Move later", lambda: self.nudge(1), "Ctrl+Right")
         edit.addSeparator()
         self.act_order = add(edit, "Suggest order", self.propose_order)
+        self.act_next_song = add(edit, "Choose next song…", self.choose_next_song, "Ctrl+J")
+        add(edit, "Search library", self.search_library, standard.Find)
         self.act_finishing = add(edit, 'Start && ending…', self.show_finishing)
         self.act_mastering = add(edit, 'Automatic mastering…', self.show_mastering)
         self.act_tempo_curve = add(edit, 'Set tempo curve…', self.show_tempo_curve)
@@ -1266,6 +1305,7 @@ class Studio(QMainWindow):
         self.act_advanced.setShortcut(QKeySequence('Ctrl+Shift+A'))
         self.act_advanced.toggled.connect(self.set_advanced_mode)
         view.addAction(self.act_advanced); self.addAction(self.act_advanced)
+        self.act_sidebar = add(view, 'Hide library and Mix review', self.toggle_sidebar, 'Ctrl+B')
         view.addSeparator()
         add(view, "Zoom in", lambda: self.timeline.zoom(1.5), standard.ZoomIn, "Ctrl+=")
         add(view, "Zoom out", lambda: self.timeline.zoom(1 / 1.5), standard.ZoomOut)
@@ -1325,13 +1365,13 @@ class Studio(QMainWindow):
                          "Select several with Cmd/Ctrl-click or Shift-click; Add selected, Enter or dragging inserts them in list order. "
                          "Click column headings to sort; BPM and key are estimates you can correct. "
                          "Colored squares mark songs in the mix; green dots suggest a compatible key, not a guaranteed good blend."),
-            "search": ("library", "Search song names, filenames, key names or Camelot keys. Combine with collection and library filters. This does not remove songs from the mix."),
+            "search": ("library", "Search by song, file, BPM, key or Camelot code. Combine words, such as 128 Am. Search never removes songs from the mix."),
             "import_btn": ("library", "Import audio from a folder and its subfolders. Analysis runs locally; review its "
                             "BPM, key and cue suggestions before mixing. Your original audio stays unchanged."),
             "files_btn": ("library", "Choose audio files to add to the library. Supported formats: WAV, AIFF, FLAC, MP3, M4A, AAC and OGG."),
             "preview_strip": ("library", "Source waveform for the selected library song. Use Listen below it to hear "
                                "the original song without adding it to your mix. Drag the waveform to add the song."),
-            "timeline": ("arrangement", "Songs alternate between Deck A and Deck B. Drag clips to reorder. "
+            "timeline": ("arrangement", "Drag a song’s body to move its entry by whole bars. Drag its title grip to reorder. Drop files to import them. "
                           "Select an incoming clip or a numbered transition to edit that blend. "
                           "The pair is labeled Out and In. Drag its orange overlap-start grip to change the length. "
                           "Click the ruler to choose where Play mix starts. Audio is prepared automatically. "
@@ -1370,6 +1410,7 @@ class Studio(QMainWindow):
     def set_advanced_mode(self, advanced, *, persist=True):
         """A view preference only: never change the mix or invalidate prepared audio."""
         self.advanced_mode = bool(advanced)
+        self.detail_scroll.verticalScrollBar().setValue(0)
         focused = QApplication.focusWidget()
         hiding = (self.simple_song,) if advanced else (self.advanced_clip, self.advanced_sample, self.advanced_transition_fields)
         move_focus = focused is not None and any(w is focused or w.isAncestorOf(focused) for w in hiding)
@@ -1380,6 +1421,7 @@ class Studio(QMainWindow):
             widget.setVisible(advanced)
         for control in (self.advanced_toggle, self.act_advanced):
             with QSignalBlocker(control): control.setChecked(advanced)
+        self.compact_toolbar()
         if move_focus: self.advanced_toggle.setFocus()
         QTimer.singleShot(0, self.fit_song_settings)
         if persist: self.write_prefs(advanced_controls=self.advanced_mode)
@@ -1391,7 +1433,41 @@ class Studio(QMainWindow):
         boxes = (self.advanced_clip, self.advanced_sample) if self.advanced_mode else (self.simple_song,)
         for box in boxes:
             required = max(required, box.heightForWidth(box.width()) + 12)
+        required = max(required, self.transition_panel.heightForWidth(self.transition_panel.width()) + 12)
         self.detail_panel.setMinimumHeight(required)
+        # Keep the waveform and controls usable at laptop heights. The scroll area
+        # takes over when a long title or extra guidance requires more space.
+        self.detail_scroll.setMinimumHeight(min(required, max(200, self.height() - 430)))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, 'detail_scroll'):
+            self.fit_song_settings()
+            self.compact_toolbar()
+
+    def compact_toolbar(self):
+        wide = self.width() >= (1410 if self.advanced_mode else 1260)
+        self.workspace.setMinimumWidth(min(925 if self.advanced_mode else 723, max(0, self.width() - 300)))
+        self.time_signature.setVisible(wide and self.advanced_mode)
+        self.meter.setFixedWidth(120 if self.width() >= (1510 if self.advanced_mode else 1360) else 68)
+        self.meter.setVisible(wide or (self.width() >= 1140 and not self.advanced_mode))
+        self.source_label.setVisible(self.width() >= (1260 if self.advanced_mode else 1100))
+        self.brand.setVisible(wide)
+        self.position_label.setVisible(self.advanced_mode and self.width() >= 1130)
+        self.output_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon if wide else
+                                             Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.output_button.setMinimumWidth(102 if wide else 40)
+        self.output_button.setMaximumWidth(174 if wide else 40)
+
+    def toggle_sidebar(self):
+        self.show_sidebar(self.library_tabs.isHidden())
+
+    def show_sidebar(self, visible=True):
+        self.library_tabs.setVisible(visible)
+        title = ('Hide' if visible else 'Show') + ' library and Mix review'
+        self.act_sidebar.setText(title)
+        self.sidebar_btn.setAccessibleName(title)
+        self.sidebar_btn.setToolTip(title + ' (Ctrl/Cmd+B)')
 
     def show_song_settings(self):
         self.set_advanced_mode(True)
@@ -1621,8 +1697,20 @@ class Studio(QMainWindow):
         self.tempo_curve_btn.setText('Tempo curve: on' if self.session.tempo_enabled else 'Tempo curve…')
         count = len(self.session.clips)
         summary = f"{count} {'song' if count == 1 else 'songs'}, {clock(duration)}" if count else "Empty"
-        self.arrangement_summary.setText(f"{name}{state}   {summary}")
+        self.arrangement_summary.set_text(f"{summary}   {name}{state}")
+        self.workspace.setCurrentIndex(1 if count else 0)
+        self.compact_toolbar()
         self.refresh_project_status()
+
+    def search_library(self):
+        self.show_sidebar()
+        self.library_tabs.setCurrentIndex(0)
+        if not self.session.tracks:
+            self.files_btn.setFocus()
+            self.say('Add songs to the library to search by song, BPM or key.')
+            return
+        self.search.setFocus()
+        self.search.selectAll()
 
     def refresh_library(self):
         model = self.library_model
@@ -1630,6 +1718,7 @@ class Studio(QMainWindow):
         selected = self.library.selected_ids()
         scroll = self.library.verticalScrollBar().value()
         blocker = QSignalBlocker(self.library.selectionModel())
+        model.tempo_limit = self.mix_review.tempo_limit.value()
         self.library_tools.refresh()
         model.session = self.session
         model.query = self.search.text()
@@ -1646,6 +1735,10 @@ class Studio(QMainWindow):
         del blocker
         self.library.verticalScrollBar().setValue(scroll)
         count = len(self.session.tracks)
+        self.library_tools.setVisible(bool(count))
+        self.search.setVisible(bool(count))
+        self.preview_strip.setVisible(bool(count))
+        self.source_audition.setVisible(bool(count))
         shown = len(model.ids)
         self.library_count.setText(f'{shown} of {count} songs' if shown != count else f"{count} {'song' if count == 1 else 'songs'}" if count else '')
         self.preview_strip.set_track(self.session.tracks.get(self.library.current_id() or ""))
@@ -1664,11 +1757,29 @@ class Studio(QMainWindow):
         has = index > 0
         self.transition_details.setVisible(has)
         self.transition_empty.setVisible(not has)
+        self.match_source_tempo.hide()
+        self.next_pick.setVisible(not has)
+        for widget in (self.preview_btn, self.loop_blend, self.review_btn, self.listening_notes_btn,
+                       self.edit_blend_btn, self.align_beats_btn, self.prev_transition, self.next_transition):
+            widget.setVisible(has)
         self.prev_transition.setEnabled(has and index > 1)
         self.next_transition.setEnabled(has and index < len(clips) - 1)
         self.transition_details.setEnabled(not self.rendering)
         if not has:
-            self.transition_title.setText("Transition")
+            self.transition_title.setText("Build your first blend")
+            if clips:
+                source = self.session.tracks[clips[0].track_id].bpm
+                target = self.session.target_bpm
+                if self.session.tempo_enabled:
+                    tempo = 'This song follows your tempo curve.'
+                elif source and abs(target - source) > .0005:
+                    tempo = f'Project tempo is {target:g} BPM. Your song plays {abs(target / source - 1) * 100:.1f}% ' + (
+                        'faster.' if target > source else 'slower.')
+                    self.match_source_tempo.setText(f'Use song tempo · {source:g} BPM')
+                    self.match_source_tempo.show()
+                else:
+                    tempo = 'Project tempo matches this song.'
+                self.transition_empty.setText(tempo + '\n\nTry a second song and listen to the blend before you add it.')
             return
         self.transition_title.setText(f"Transition {index} → {index + 1}")
         outgoing, incoming = clips[index - 1], clips[index]
@@ -1690,12 +1801,13 @@ class Studio(QMainWindow):
         self.verdict.setToolTip('Compatibility uses the keys after any selected pitch shifts. Relative major/minor '
                                 'keys can fit without transposition, such as A minor and C major. '
                                 'This is key-label advice; listen for conflicting melodies, vocals and bass.')
-        limit = overlap_limit(self.session, index)
+        positions = self.timeline.positions
+        limit = overlap_limit(self.session, index, positions)
         self.blend_bars.setMaximum(limit["bars"])
         self.blend_bars.setValue(incoming.blend_bars)
         from studio_tempo_curve import session_curve
         curve = session_curve(self.session)
-        overlap_end = layout(self.session)[index - 1]['end'] / djmix.SR
+        overlap_end = positions[index - 1]['end'] / djmix.SR
         def overlap_seconds(bars):
             return float(curve.to_output(overlap_end) - curve.to_output(overlap_end - bars * 240 / self.session.target_bpm))
         seconds = overlap_seconds(incoming.blend_bars)
@@ -1715,6 +1827,8 @@ class Studio(QMainWindow):
         self.overlap_increase.setAccessibleName(f'Lengthen the overlap by one bar (maximum {limit["bars"]} bars)')
         self.overlap_increase.setAccessibleDescription(self.overlap_increase.toolTip())
         for bars, preset in self.overlap_presets.items():
+            preset.setCheckable(True)
+            preset.setChecked(bars == incoming.blend_bars)
             preset.setEnabled(bars <= limit["bars"])
             description = f'Set overlap to {bars} bars ({overlap_seconds(bars):.1f} seconds). '
             preset.setAccessibleName(f"Set overlap to {bars} bars")
@@ -1877,6 +1991,9 @@ class Studio(QMainWindow):
                                  "Choose an opener, closer, fixed positions or a shorter set; hear draft blends before applying.")
         self.order_btn.setAccessibleDescription(self.order_btn.toolTip())
         self.act_order.setEnabled(clips > 1 and not busy)
+        self.welcome.start.setEnabled(not busy)
+        for widget in (self.act_next_song, self.next_song_btn, self.next_pick):
+            widget.setEnabled(clips > 0 and not busy)
         self.act_finishing.setEnabled(clips > 0 and not busy)
         self.act_mastering.setEnabled(clips > 0 and not busy)
         self.mastering_btn.setEnabled(clips > 0 and not busy)
@@ -1886,6 +2003,10 @@ class Studio(QMainWindow):
         self.act_redo.setEnabled(bool(self.future) and not rendering)
         self.act_undo.setText("Undo " + self.history[-1].get("action", "Edit mix") if self.history else "Undo")
         self.act_redo.setText("Redo " + self.future[-1].get("action", "Edit mix") if self.future else "Redo")
+        for btn, action in ((self.undo_btn, self.act_undo), (self.redo_btn, self.act_redo)):
+            btn.setEnabled(action.isEnabled())
+            btn.setToolTip(action.text())
+            btn.setAccessibleName(action.text())
         self.act_remove.setEnabled(clip is not None and not rendering)
         self.act_earlier.setEnabled(index > 0 and not rendering)
         self.act_later.setEnabled(0 <= index < clips - 1 and not rendering)
@@ -1893,8 +2014,7 @@ class Studio(QMainWindow):
         self.act_next.setEnabled(0 < self.transition_index() < clips - 1)
         self.timeline.setEnabled(not rendering)
         self.play_btn.setEnabled(clips > 0 and not rendering)
-        self.preview_btn.setToolTip("Select the incoming song or its numbered transition, then preview this pair with four bars "
-                                    "on either side. Add at least two clips. After edits, preview again to hear the changes.")
+        self.preview_btn.setToolTip("Play or pause the selected blend (P). Includes up to four bars on each side. Choose another pair with [ and ].")
         self.render_btn.setToolTip("Play the whole mix from the playhead. Audio is prepared automatically when needed. "
                                    "Export creates a shareable audio file; Save stores the editable project.")
         self.update_play_icon()
@@ -1992,7 +2112,10 @@ class Studio(QMainWindow):
             self.source_audition.stop()
             self.source_audition.output.setMuted(True)
             self.output_button.setIcon(T.icon("speaker", T.BAD, 16))
-            self.output_button.setToolTip("Audio output unavailable")
+            self.route_name = "No output"
+            self.update_route_label()
+            self.output_button.setToolTip("Audio output unavailable. Connect a device or choose another output.")
+            self.output_button.setAccessibleName(self.output_button.toolTip())
             self.say("Audio output unavailable. Connect it or choose another output.")
             return
         self.audio.setMuted(False)
@@ -2003,8 +2126,15 @@ class Studio(QMainWindow):
             self.source_audition.output.setDevice(chosen)
         self.output_button.setIcon(T.icon("speaker", T.TEXT_2, 16))
         self.output_button.setToolTip("Playing through " + chosen.description())
-        self.output_button.setText(self.output_button.fontMetrics().elidedText(chosen.description(), Qt.TextElideMode.ElideRight, 145))
-        self.output_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.route_name = chosen.description()
+        self.update_route_label()
+        self.output_button.setAccessibleName(self.output_button.toolTip())
+
+    def update_route_label(self):
+        button = self.output_button
+        # The icon, popup arrow and margins share the available width with the device name.
+        name = getattr(self, 'route_name', '')
+        button.setText(button.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, max(0, button.width() - 40)))
 
     def change_audio_output(self, value):
         self.output_preference = value
@@ -2108,6 +2238,7 @@ class Studio(QMainWindow):
             self.job_text.set_text(self.downloads_window.banner)
         elif getattr(self, 'finalizing_tasks', 0):
             self.job_title.setText('Finishing processing')
+            self.job_reason.hide()
             self.job_text.set_text('Applying results. Please wait…')
         self.update_processing_dialog()
 
@@ -2136,7 +2267,8 @@ class Studio(QMainWindow):
         stopping = (any(flags[0].is_set() for flags in self.jobs.values())
                     or (bool(self.band_workers) and self.band_cancel.is_set())
                     or (downloading and self.downloads_window.cancel.is_set()))
-        self.processing_dialog.update_state(active, self.job_title.text(), self.job_text.text(),
+        self.processing_dialog.update_state(active, self.job_title.text(), self.job_text.text_full(),
+                                            reason='' if self.job_reason.isHidden() else self.job_reason.text(),
                                             cancellable=cancellable, stopping=stopping,
                                             download=self.downloads_window.progress if downloading and not self.jobs else None)
 
@@ -2223,7 +2355,14 @@ class Studio(QMainWindow):
             self.session.tracks[track.id] = track
         self.dirty = True
         self.autosave_timer.start()
-        self.refresh()
+        if any(clip.track_id == track.id for clip in self.session.clips):
+            self.refresh()
+        elif not self.importing:
+            self.refresh_header()
+            self.refresh_library()
+            self.refresh_actions()
+        # During imports the modal dialog owns input. The job's final refresh
+        # publishes the batch, including partial results on cancellation.
 
     @staticmethod
     def audio_files(paths):
@@ -2235,6 +2374,11 @@ class Studio(QMainWindow):
             elif path.suffix.lower() in FORMATS:
                 found.append(path)
         return found
+
+    def import_dropped(self, paths):
+        self.show_sidebar()
+        self.library_tabs.setCurrentIndex(0)
+        self.import_paths(self.audio_files([Path(p) for p in paths]))
 
     def import_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Import a music folder")
@@ -2248,7 +2392,7 @@ class Studio(QMainWindow):
             self.import_paths([Path(p) for p in paths])
 
     def import_paths(self, paths, *, finished_callback=None, failed_callback=None,
-                     progress_callback=None, cancellable=False):
+                     progress_callback=None, cancellable=True):
         if not paths:
             self.notify("No audio files found there. BeatStitch reads WAV, AIFF, FLAC, MP3, M4A, AAC and OGG.", "error")
             return
@@ -2332,6 +2476,8 @@ class Studio(QMainWindow):
                 finished_callback(result)
 
         return self.job(work, finished, importing=True, cancellable=cancellable,
+                        title=f"Importing {len(paths)} " + ("song" if len(paths) == 1 else "songs"),
+                        reason="Adding songs to your library. Stop at any time to keep the songs already added.",
                         failed_callback=failed_callback, progress_callback=progress_callback)
 
     def analyze_selected(self, identities=None):
@@ -2785,6 +2931,7 @@ class Studio(QMainWindow):
 
     def show_compatible_songs(self):
         # Make the complete set visible; an old search or collection must not hide matches.
+        self.show_sidebar()
         self.library_tabs.setCurrentIndex(0)
         self.search.clear()
         self.library_tools.collection.setCurrentIndex(0)
@@ -2858,6 +3005,10 @@ class Studio(QMainWindow):
 
         self.edit(mutate, action=f"Reset transition {index} → {index + 1}")
 
+    def use_opening_tempo(self):
+        if len(self.session.clips) == 1 and not self.session.tempo_enabled and not self.jobs:
+            self.change_tempo(self.session.tracks[self.session.clips[0].track_id].bpm)
+
     def change_tempo(self, value=None):
         value = self.tempo.value() if value is None else value
         if self.session.tempo_enabled:
@@ -2893,6 +3044,23 @@ class Studio(QMainWindow):
         self.guide_dialog.finished.connect(lambda _: setattr(self, 'guide_dialog', None))
         self.guide_dialog.open()
 
+    def choose_next_song(self):
+        if self.jobs or not self.session.clips:
+            return
+        if self.next_dialog is not None:
+            self.next_dialog.raise_()
+            return
+        if not set(self.session.tracks).difference(c.track_id for c in self.session.clips):
+            self.notify('All library songs are in the mix. Add more music to try a new blend.', 'info',
+                        [('Add files…', self.import_files), ('Add folder…', self.import_folder)])
+            return
+        from studio_next_song import NextSongDialog
+        self.stop()
+        self.source_audition.stop()
+        self.next_dialog = NextSongDialog(self)
+        self.next_dialog.finished.connect(lambda _: setattr(self, 'next_dialog', None))
+        self.next_dialog.open()
+
     def propose_order(self):
         if self.jobs or len(self.session.clips) < 2:
             return
@@ -2917,7 +3085,8 @@ class Studio(QMainWindow):
             self.say('Plan applied. Review the new blends before exporting.' if changed else 'The mix already matches this plan.')
             return True
         self.order_dialog = OrderDialog(self.session, self.bands, self.data / 'audio-cache', self.output_preference,
-                                        self.volume.value() / 100, self.job, apply_draft, self)
+                                        self.volume.value() / 100, self.job, apply_draft, self,
+                                        max_shift=self.mix_review.pitch_limit.value())
         self.order_dialog.finished.connect(lambda _: setattr(self, 'order_dialog', None))
         self.order_dialog.open()
 
@@ -3694,14 +3863,16 @@ class Studio(QMainWindow):
             return
         self.source_audition.stop()
         self.refresh_audio_outputs()
-        self.refresh_prepared_audio()
+        fresh = self.refresh_prepared_audio()
         if not review and not (self.reviewing and index == self.listening_review.index(self.session)):
             self.end_review()
-        if (not review and self.listen_kind == "transition" and self.listen_transition == index
-                and self.audio_revision == self.revision
-                and self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState):
-            self.player.pause()
-            return
+        if not review and fresh and self.listen_kind == "transition" and self.listen_transition == index:
+            if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+                self.player.pause()
+                return
+            if self.can_resume_blend():
+                self.player.play()
+                return
         try:
             region = preview_range(self.session, index)
         except djmix.MixError as error:
@@ -3844,27 +4015,43 @@ class Studio(QMainWindow):
     def export_mix(self):
         if not self.session.clips or self.rendering:
             return
-        from studio_export import PRESETS
         from studio_export_ui import ExportDialog
         from studio_tempo_curve import session_curve
+        self.listening_review.reconcile(self.session)
         chooser = ExportDialog(float(session_curve(self.session).to_output(self.timeline.duration())), self.prefs.get("export_preset", "wav"),
                                self.prefs.get("export_tracklist", False), self,
-                               mastering_enabled=self.session.mastering_enabled)
-        if not chooser.exec():
+                               mastering_enabled=self.session.mastering_enabled,
+                               song_count=len(self.session.clips), kept=len(self.listening_review.kept))
+        accepted = chooser.exec()
+        chooser.deleteLater()
+        if chooser.review_requested:
+            self.resume_review()
             return
-        preset, tracklist = chooser.preset(), chooser.tracklist.isChecked()
+        if accepted:
+            self.choose_export_path(chooser.preset(), chooser.tracklist.isChecked())
+
+    def choose_export_path(self, preset, tracklist, suggested=None):
+        from studio_export import PRESETS
+        if self.jobs or not self.session.clips:
+            return
         extension = PRESETS[preset]["extension"]
         folder = self.prefs.get("export_folder") or QStandardPaths.writableLocation(
             QStandardPaths.StandardLocation.MusicLocation) or str(self.data)
-        path, _ = QFileDialog.getSaveFileName(self, "Export mix", str(Path(folder) / f"{self.session.name}{extension}"),
+        path, _ = QFileDialog.getSaveFileName(self, "Export mix", str(suggested or Path(folder) / f"{self.session.name}{extension}"),
                                               f"{preset.upper()} audio (*{extension})")
         if path:
             destination = Path(path)
-            if not destination.suffix:
-                destination = destination.with_suffix(extension)
-            if destination.suffix.lower() != extension:
-                self.notify(f"Choose a filename ending in {extension} for this format.", "error")
+            corrected = destination.with_suffix(extension)
+            retry = [('Choose filename…', lambda: self.choose_export_path(preset, tracklist, corrected))]
+            if destination.suffix and destination.suffix.lower() != extension:
+                self.notify(f"Choose a filename ending in {extension} for this format.", "error", retry)
                 return
+            if not destination.suffix:
+                # The native save dialog confirmed the name without a suffix only.
+                if corrected.exists():
+                    self.notify(f'{corrected.name} already exists. Choose a new name or confirm replacement in the save dialog.', 'error', retry)
+                    return
+                destination = corrected
             self.write_prefs(export_folder=str(destination.parent), export_preset=preset, export_tracklist=tracklist)
             self.start_export(destination, preset, tracklist)
 
@@ -3874,7 +4061,8 @@ class Studio(QMainWindow):
             return
         protected = [Path(track.path) for track in self.session.tracks.values()]
         if any(same_target(destination, source) for source in protected):
-            self.notify("Choose an export filename different from your original songs.", "error")
+            self.notify("Choose an export filename different from your original songs.", "error",
+                        [('Choose filename…', lambda: self.choose_export_path(preset, include_tracklist))])
             return
         snapshot, revision = copy.deepcopy(self.session), self.revision
         cached = self.cached_audio("mix")
@@ -4040,6 +4228,12 @@ class Studio(QMainWindow):
         if state == QMediaPlayer.PlaybackState.PlayingState:
             self.meter_timer.start()
 
+    def can_resume_blend(self):
+        return (self.listen_kind == 'transition' and self.listen_transition == self.transition_index()
+                and self.audio_revision == self.revision and self.pending_playback is None
+                and self.player.playbackState() == QMediaPlayer.PlaybackState.PausedState
+                and 0 < self.player.position() < self.player.duration() - 10)
+
     def update_play_icon(self):
         playing = self.listen_kind == "mix" and self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
         # The transport lights green while playing, as in a DAW.
@@ -4051,7 +4245,12 @@ class Studio(QMainWindow):
         self.render_btn.setText("Pause mix" if playing else "Play mix")
         auditioning = (self.listen_kind == "transition" and self.listen_transition == self.transition_index()
                        and self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState)
-        self.preview_btn.setText("Pause blend" if auditioning else "Listen to blend")
+        caption = "Pause blend" if auditioning else "Resume blend" if self.can_resume_blend() else "Listen to blend"
+        self.preview_btn.setText(caption)
+        self.preview_btn.setIcon(T.icon("pause" if auditioning else "play", T.ON_ACCENT, 12))
+        if len(self.session.clips) > 1:
+            for editor in (self.simple_song.play_key, self.play_key):
+                editor.listen.setText(caption)
 
     def update_time(self):
         loaded = not self.player.source().isEmpty()
@@ -4064,7 +4263,7 @@ class Studio(QMainWindow):
         if self.rendering:
             self.source_label.set_text(self.job_title.text())
         elif not loaded:
-            self.source_label.set_text("Press Play mix to listen")
+            self.source_label.set_text("Space to play" if self.session.clips else "Ready")
         else:
             length = f", {clock(duration)}" if duration > 0 else ""
             changed = " · edits need preparation" if self.audio_revision != self.revision else ""
@@ -4099,6 +4298,10 @@ class Studio(QMainWindow):
         self.timeline.viewport().update()
 
     def closeEvent(self, event):
+        if self.next_dialog is not None:
+            if self.next_dialog.audition is not None:
+                self.next_dialog.audition.reject()
+            self.next_dialog.reject()
         if self.listening_notes_dialog is not None:
             self.listening_notes_dialog.reject()
         if self.lessons_dialog is not None:

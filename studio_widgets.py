@@ -1,4 +1,4 @@
-"""Custom-painted widgets for DJ Studio, in the idiom of arrangement-based DAWs."""
+"""Custom-painted BeatStitch controls and waveform views."""
 from __future__ import annotations
 
 import math
@@ -7,7 +7,7 @@ from bisect import bisect_left, bisect_right
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import (QAbstractTableModel, QEvent, QItemSelectionModel, QMimeData, QModelIndex, QPointF, QRectF, QSignalBlocker, QSize, Qt,
+from PySide6.QtCore import (QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QMimeData, QModelIndex, QPointF, QRectF, QSignalBlocker, QSize, Qt,
                             QTimer, Signal)
 from PySide6.QtGui import QAccessible, QColor, QDrag, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (QAccessibleWidget, QAbstractItemView, QAbstractScrollArea, QComboBox, QDial, QDoubleSpinBox, QFrame, QHBoxLayout, QHeaderView,
@@ -472,6 +472,7 @@ class ElidedLabel(QLabel):
     def __init__(self, text="", parent=None):
         super().__init__(parent)
         self._full = ""
+        self.setTextFormat(Qt.TextFormat.PlainText)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         self.setMinimumWidth(24)
         self.set_text(text)
@@ -582,6 +583,7 @@ class Notice(QFrame):
         row.setContentsMargins(10, 4, 4, 4)
         row.setSpacing(8)
         self.message = QLabel()
+        self.message.setTextFormat(Qt.TextFormat.PlainText)
         self.message.setWordWrap(True)
         self.message.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         row.addWidget(self.message, 1)
@@ -662,6 +664,7 @@ class Timeline(_WaveformFocus, QAbstractScrollArea):
 
     trackDropped = Signal(str, int)
     tracksDropped = Signal(list, int)
+    filesDropped = Signal(list)
     clipMoved = Signal(str, int)
     selected = Signal(str)
     seekRequested = Signal(float)
@@ -694,7 +697,7 @@ class Timeline(_WaveformFocus, QAbstractScrollArea):
         self._labels = []
         self._static = None
         self.setAcceptDrops(True)
-        self.setMinimumHeight(230)
+        self.setMinimumHeight(204)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.horizontalScrollBar().valueChanged.connect(self._scrolled)
@@ -764,7 +767,7 @@ class Timeline(_WaveformFocus, QAbstractScrollArea):
             self.positions = layout(self.session)
         except djmix.MixError:
             self.positions = []
-        span = max(self.duration(), 60)
+        span = max(self.duration(), 30)
         bar = self.horizontalScrollBar()
         bar.setRange(0, max(0, round(span * self.scale + 2 * self.PAD - self.area_width())))
         bar.setPageStep(self.area_width())
@@ -928,7 +931,7 @@ class Timeline(_WaveformFocus, QAbstractScrollArea):
             painter.setFont(T.font(13, QFont.Weight.Medium))
             painter.setPen(QColor(T.TEXT_2))
             painter.drawText(QRectF(0, top, width, 2 * lane), Qt.AlignmentFlag.AlignCenter,
-                             "Drag songs here from the browser, or double-click one to add it")
+                             "Drag songs here from the library, or double-click one to add it")
         self._paint_mix(painter, width)
         self._paint_rulers(painter, width)
         painter.end()
@@ -945,7 +948,7 @@ class Timeline(_WaveformFocus, QAbstractScrollArea):
         top, lane, mix_top, bottom = self.lanes()
         painter.fillRect(QRectF(0, self.lane_top(0), width, lane), QColor(T.LANE))
         painter.fillRect(QRectF(0, self.lane_top(1), width, lane), QColor(T.LANE_ALT))
-        painter.fillRect(QRectF(0, mix_top, width, self.MIX), QColor("#171717"))
+        painter.fillRect(QRectF(0, mix_top, width, self.MIX), QColor(T.FIELD))
         for y in (self.lane_top(1) - 1, mix_top - 1, bottom - 1):
             painter.fillRect(QRectF(0, y, width, 1), QColor(T.GUTTER))
         bar, major = self._bar_steps()
@@ -962,11 +965,11 @@ class Timeline(_WaveformFocus, QAbstractScrollArea):
             x = self.x(tick)
             bars = tick / bar
             if abs(bars - round(bars)) < 1e-6 and round(bars) % major == 0:
-                ink = "#303030"
+                ink = T.RAISED
             elif kind == "beat" and abs(bars - round(bars)) > 1e-6:
-                ink = "#1F1F1F"
+                ink = T.BASE
             else:
-                ink = "#262626"
+                ink = T.TITLE
             painter.fillRect(QRectF(x, top, 1, bottom - top), QColor(ink))
             tick += step
 
@@ -1157,7 +1160,7 @@ class Timeline(_WaveformFocus, QAbstractScrollArea):
             painter.setFont(T.font(11))
             painter.setPen(QColor(T.TEXT_3))
             painter.drawText(rect.adjusted(10, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                             "Rendered audio appears here after a preview or a full render")
+                             "Press Space to play the mix. Click the ruler to choose a starting point.")
             return
         start, end, levels, current = audio
         left, right = self.x(start), self.x(end)
@@ -1374,11 +1377,12 @@ class Timeline(_WaveformFocus, QAbstractScrollArea):
         return len(self.positions)
 
     def dragEnterEvent(self, event):
-        if any(event.mimeData().hasFormat(kind) for kind in (TRACKS_MIME, TRACK_MIME, CLIP_MIME)):
+        if (any(event.mimeData().hasFormat(kind) for kind in (TRACKS_MIME, TRACK_MIME, CLIP_MIME))
+                or any(url.isLocalFile() for url in event.mimeData().urls())):
             event.acceptProposedAction()
 
     def dragMoveEvent(self, event):
-        self.drop_index = self.insertion(min(event.position().x(), self.area_width()))
+        self.drop_index = None if event.mimeData().hasUrls() else self.insertion(min(event.position().x(), self.area_width()))
         self.viewport().update()
         event.acceptProposedAction()
 
@@ -1404,6 +1408,12 @@ class Timeline(_WaveformFocus, QAbstractScrollArea):
             self.trackDropped.emit(bytes(mime.data(TRACK_MIME)).decode(), index)
         elif mime.hasFormat(CLIP_MIME):
             self.clipMoved.emit(bytes(mime.data(CLIP_MIME)).decode(), index)
+        else:
+            paths = [url.toLocalFile() for url in mime.urls() if url.isLocalFile()]
+            if not paths:
+                event.ignore()
+                return
+            self.filesDropped.emit(paths)
         event.acceptProposedAction()
 
 
@@ -1973,6 +1983,7 @@ class LibraryModel(QAbstractTableModel):
         self.arranged = {}
         self.collection = ''
         self.filter_kind = 'all'
+        self.tempo_limit = 6.
 
     def rebuild(self):
         self.beginResetModel()
@@ -1989,14 +2000,23 @@ class LibraryModel(QAbstractTableModel):
             tracks = [t for t in tracks if self.context and parsed_key(t.key) and
                       djmix.relationship(self.context, parsed_key(t.key))]
         elif self.filter_kind == 'tempo':
-            tracks = [t for t in tracks if t.bpm and abs(self.session.target_bpm / t.bpm - 1) <= .06]
+            tracks = [t for t in tracks if t.bpm and
+                      abs(self.session.target_bpm / t.bpm - 1) * 100 <= self.tempo_limit + 1e-8]
         elif self.filter_kind == 'analysis':
             tracks = [t for t in tracks if not t.bpm or not t.key]
         elif self.filter_kind == 'missing':
             tracks = [t for t in tracks if not Path(t.path).is_file()]
-        needle = self.query.casefold().strip()
-        if needle:
-            tracks = [t for t in tracks if needle in f'{t.name} {t.key} {camelot(t.key)} {Path(t.path).name}'.casefold()]
+        def tokens(value):
+            return value.casefold().replace('♯', '#').replace('♭', 'b').split()
+
+        words = tokens(self.query)
+        if words:
+            def matches(track):
+                bpm = f'{track.bpm:.1f} bpm' if track.bpm else ''
+                fields = ' '.join(tokens(f'{track.name} {track.key} {display_key(track.key)} '
+                                         f'{display_key(track.key, True)} {camelot(track.key)} {bpm} {Path(track.path).name}'))
+                return all(word in fields for word in words)
+            tracks = [t for t in tracks if matches(t)]
         column, direction = self.order
 
         def key_order(track):
@@ -2098,11 +2118,11 @@ class LibraryDelegate(QStyledItemDelegate):
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
         if selected or hovered:
-            painter.fillRect(rect, QColor(T.SELECTION if selected else "#292929"))
+            painter.fillRect(rect, QColor(T.SELECTION if selected else T.TITLE))
         column = index.column()
         text_rect = rect.adjusted(6, 0, -6, 0)
         pending = track.bpm is None and track.status == "Pending analysis"
-        font = T.font(12, tabular=column != 0)
+        font = T.font(13, tabular=column != 0)
         painter.setFont(font)
         metrics = QFontMetricsF(font)
         align = Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignLeft if column == 0 else Qt.AlignmentFlag.AlignRight)
@@ -2120,7 +2140,7 @@ class LibraryDelegate(QStyledItemDelegate):
             painter.drawRoundedRect(QRectF(text_rect.right() - width, rect.center().y() - 4, width, 8), 2, 2)
         elif column == 1:
             painter.setPen(QColor(T.TEXT if track.bpm else T.BAD_TEXT))
-            painter.drawText(text_rect, align, f"{track.bpm:.1f}" if track.bpm else "Needs BPM")
+            painter.drawText(text_rect, align, f"{track.bpm:.1f}" if track.bpm else "Set BPM")
         elif column == 2:
             text = f"{camelot(track.key)} {display_key(track.key, True)}" if track.key else "Unknown"
             painter.setPen(QColor(T.TEXT_2 if track.key else T.TEXT_3))
@@ -2161,21 +2181,21 @@ class LibraryTable(QTableView):
         self.setMouseTracking(True)
         self.viewport().setAttribute(Qt.WidgetAttribute.WA_Hover)
         self.verticalHeader().hide()
-        self.verticalHeader().setDefaultSectionSize(22)
+        self.verticalHeader().setDefaultSectionSize(28)
         header = self.horizontalHeader()
         header.setHighlightSections(False)
         header.setSectionsClickable(True)
         header.setSortIndicatorShown(True)
         header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for column, width in ((1, 52), (2, 64), (3, 44)):
+        for column, width in ((1, 58), (2, 76), (3, 47)):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
             self.setColumnWidth(column, width)
-        header.setFixedHeight(22)
+        header.setFixedHeight(26)
         header.sectionClicked.connect(self._sort)
         self.file_hover = False
         self.doubleClicked.connect(lambda index: self.addRequested.emit(model.data(index, LibraryModel.TrackRole)))
-        self.setAccessibleName("Browser")
+        self.setAccessibleName("Song library")
 
     def _sort(self, column):
         model = self.model()
@@ -2204,12 +2224,13 @@ class LibraryTable(QTableView):
 
     def select_ids(self, identities, current=None):
         selection = self.selectionModel()
-        selection.clearSelection()
+        ranges = QItemSelection()
         wanted = set(identities)
         model = self.model()
         for row, identity in enumerate(model.ids):
             if identity in wanted:
-                selection.select(model.index(row, 0), QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
+                ranges.select(model.index(row, 0), model.index(row, model.columnCount() - 1))
+        selection.select(ranges, QItemSelectionModel.SelectionFlag.ClearAndSelect)
         selected = self.selected_ids()
         current = current if current in selected else next(iter(selected), None)
         selection.setCurrentIndex(model.index(model.ids.index(current), 0) if current else QModelIndex(),
@@ -2272,7 +2293,7 @@ class LibraryTable(QTableView):
         painter = QPainter(self.viewport())
         area = QRectF(self.viewport().rect()).adjusted(3, 3, -3, -3)
         if self.model().rowCount() == 0:
-            searching = bool(self.model().query.strip())
+            searching = bool(self.model().session and self.model().session.tracks)
             painter.setFont(T.font(12, QFont.Weight.DemiBold))
             painter.setPen(QColor(T.TEXT))
             painter.drawText(QRectF(area.left() + 10, area.top() + 30, area.width() - 20, 20), Qt.AlignmentFlag.AlignCenter,
@@ -2281,8 +2302,8 @@ class LibraryTable(QTableView):
             painter.setPen(QColor(T.TEXT_2))
             painter.drawText(QRectF(area.left() + 14, area.top() + 54, area.width() - 28, 60),
                              Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap,
-                             "Try another part of the title." if searching else
-                             "Drop audio files or a folder here, or use Add folder below.")
+                             "Clear the filters or try another search." if searching else
+                             "Drop audio files or a folder here, or use Add files above.")
         if self.file_hover:
             pen = QPen(QColor(T.ACCENT), 1.5, Qt.PenStyle.CustomDashLine)
             pen.setDashPattern([4, 3])
@@ -2293,19 +2314,30 @@ class LibraryTable(QTableView):
 
 
 class BrowserPreview(QWidget):
-    """Waveform of the song selected in the browser. Drag it onto the arrangement to add the song."""
+    """Click to cue the original file or drag to arrange it."""
+    seekRequested = Signal(float)
 
     def __init__(self, bands, parent=None):
         super().__init__(parent)
         self.bands = bands
         self.track = None
         self.origin = None
+        self.position_ms = 0
         self.setFixedHeight(52)
-        self.setCursor(Qt.CursorShape.OpenHandCursor)
-        self.setToolTip("Drag onto the arrangement to add this song")
+        self.setToolTip("Click the waveform to cue the original song. Press Listen to play, or drag the song onto the arrangement.")
+        self.setAccessibleName('Original song waveform')
+        self.setAccessibleDescription(self.toolTip())
 
     def set_track(self, track):
+        if not self.track or not track or self.track.id != track.id:
+            self.position_ms = 0
+            self.origin = None
         self.track = track
+        self.setCursor(Qt.CursorShape.PointingHandCursor if track else Qt.CursorShape.ArrowCursor)
+        self.update()
+
+    def set_position(self, milliseconds):
+        self.position_ms = milliseconds
         self.update()
 
     def paintEvent(self, event):
@@ -2333,13 +2365,17 @@ class BrowserPreview(QWidget):
             paint_bands(painter, wave, columns, T.clip_bands(base))
         else:
             paint_envelope(painter, wave, peak_columns(self.track.waveform, 0, 1, max(1, int(wave.width() / 2))), T.TEXT_3, .6)
+        if self.position_ms and self.track.duration > 0:
+            x = min(self.width() - 1, round(self.width() * self.position_ms / (1000 * self.track.duration)))
+            painter.setPen(QPen(QColor(T.ACCENT), 2))
+            painter.drawLine(x, 17, x, self.height())
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self.origin = event.position()
 
     def mouseMoveEvent(self, event):
-        if self.track and self.origin and (event.position() - self.origin).manhattanLength() > 6:
+        if self.track and self.origin is not None and (event.position() - self.origin).manhattanLength() > 6:
             data = QMimeData()
             data.setData(TRACK_MIME, self.track.id.encode())
             drag = QDrag(self)
@@ -2347,3 +2383,9 @@ class BrowserPreview(QWidget):
             drag.setPixmap(self.grab())
             self.origin = None
             drag.exec(Qt.DropAction.CopyAction)
+
+    def mouseReleaseEvent(self, event):
+        origin, self.origin = self.origin, None
+        if (event.button() == Qt.MouseButton.LeftButton and origin is not None and self.track
+                and origin.y() >= 17 and self.rect().contains(event.position().toPoint())):
+            self.seekRequested.emit(self.track.duration * event.position().x() / max(1, self.width()))

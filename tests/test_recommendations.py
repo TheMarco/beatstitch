@@ -31,6 +31,22 @@ def voice_project(root):
 
 
 class RecommendationTests(unittest.TestCase):
+    def test_harmonic_draft_protects_existing_matches_and_manual_choices(self):
+        from studio_recommendations import harmonic_plan
+        project = session(('A minor', 'Bb minor', 'A minor'))
+        before = copy.deepcopy(project.to_dict())
+        self.assertEqual(harmonic_plan(project, 2), {project.clips[1].id: -1})
+        self.assertEqual(harmonic_plan(project, 0), {})
+        self.assertEqual(project.to_dict(), before)
+        project.clips[1].semitones = 2  # Manual shift was deliberately bypassed.
+        self.assertNotIn(project.clips[1].id, harmonic_plan(project, 2))
+        project = session(('A minor', 'Bb minor', 'Db major'))
+        project.clips[2].transpose = True
+        self.assertEqual(harmonic_plan(project, 1), {})
+        project = session(('A minor', 'C major', 'D minor'))
+        project.clips[1].outro_percussive = True
+        self.assertEqual(harmonic_plan(project, 4), {})
+
     def test_tempo_balances_percent_changes_and_reports_every_song_without_mutation(self):
         project = session()
         before = copy.deepcopy(project.to_dict())

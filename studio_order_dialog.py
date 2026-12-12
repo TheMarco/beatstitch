@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import djmix
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -13,9 +14,10 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFra
 
 from studio_order import OrderOptions, PACES, default_options, propose_order
 from studio_energy import estimate_mix_energy
+from studio_recommendations import harmonic_plan, transition_harmony
 from studio_transition_audio import BlendTransport, prepare_blend
 from studio_transition_view import TransitionView
-from studio_widgets import clock, display_key
+from studio_widgets import clock, display_key, parsed_key
 
 
 class OrderChoice(QFrame):
@@ -52,10 +54,10 @@ class OrderAudition(QDialog):
         self.player = BlendTransport(self)
         self.devices = QMediaDevices(self)
         box = QVBoxLayout(self)
-        note = QLabel(f'Draft blend {index} → {index + 1} · Your mix has not changed.\n'
+        note = QLabel(f'Draft blend {index} → {index + 1} · Before final mastering · Your mix has not changed.\n'
                       'Listen for clashing notes, doubled kicks and awkward changes in energy.')
         note.setWordWrap(True); box.addWidget(note)
-        view = TransitionView(); view.setMinimumHeight(180)
+        view = TransitionView(editable=False); view.setMinimumHeight(180)
         view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         view.set_data(session, index, bands, report['start'], report['end'])
         from studio_tempo_curve import session_curve
@@ -78,8 +80,8 @@ class OrderAudition(QDialog):
         loop.setToolTip('Repeat this preview while you decide. It does not loop the exported mix.')
         row.addWidget(loop); box.addLayout(row)
         self.status = QLabel(); self.status.setWordWrap(True); box.addWidget(self.status)
-        close = QPushButton('Back to the plan'); close.clicked.connect(self.reject); box.addWidget(close)
-        close.setToolTip('Return to the suggested order without changing the mix.')
+        close = QPushButton('Back to choices'); close.clicked.connect(self.reject); box.addWidget(close)
+        close.setToolTip('Stop listening and return without changing the mix.')
         self.duration = report['duration']
         self.player.load(report['folder']); self.player.set_volume(volume); self.player.set_loop(True)
         self.player.positionChanged.connect(self.position)
@@ -107,12 +109,14 @@ class OrderAudition(QDialog):
 
 class OrderDialog(QDialog):
     def __init__(self, session, bands, cache_dir, output, volume, start_job, apply_draft, parent=None,
-                 *, new_mix=False, review_notice=''):
+                 *, new_mix=False, review_notice='', max_shift=2):
         super().__init__(parent)
         self.session = copy.deepcopy(session)
         self.bands, self.cache_dir, self.output, self.volume = bands, cache_dir, output, volume
         self.start_job, self.apply_draft = start_job, apply_draft
         self.new_mix = new_mix
+        self.max_shift = max_shift
+        self.original_plan, self.shifts = None, {}
         self.back_label = 'Back to settings' if new_mix else 'Keep current mix'
         self.proposal = None
         self.order_index = -1
@@ -207,6 +211,13 @@ class OrderDialog(QDialog):
         left_box.addWidget(self.songs); split.addWidget(left)
         right = QWidget(); right_box = QVBoxLayout(right); right_box.setContentsMargins(0, 0, 0, 0)
         right_box.addWidget(QLabel('Proposed order · select a song to hear its incoming blend'))
+        self.match_keys = QCheckBox('Try small pitch changes to improve key matches')
+        self.match_keys.setToolTip(f'After suggesting an order, try changes up to ±{max_shift} semitones. '
+                                   'Keeps the opening pitch, manual settings and compatible blends. '
+                                   'Listen to the draft before you apply it. Set the limit in Mix review.')
+        self.match_keys.setEnabled(False)
+        self.match_keys.toggled.connect(self.refresh_pitch)
+        right_box.addWidget(self.match_keys)
         self.order = QScrollArea(); self.order.setWidgetResizable(True)
         self.order.setAccessibleName('Proposed song order')
         proposed_fields = QWidget(); proposed_box = QVBoxLayout(proposed_fields)
@@ -235,7 +246,7 @@ class OrderDialog(QDialog):
         self.help_shortcut = QShortcut(QKeySequence('F1'), self)
         self.help_shortcut.activated.connect(self.show_help)
         self.apply = QPushButton('Apply plan'); self.apply.setEnabled(False); self.apply.clicked.connect(self.commit)
-        self.apply.setToolTip('Apply the displayed song order, included songs, ratings and position locks as one undoable edit. Read the omitted-song list first.')
+        self.apply.setToolTip('Apply the displayed order, included songs, pitch choices, ratings and locks as one undoable edit. Read the omitted-song list first.')
         self.back = QPushButton(self.back_label); self.back.clicked.connect(self.reject)
         self.back.setToolTip('Close and discard this plan, its ratings and locks. Nothing is applied.')
         row.addWidget(self.back); row.addWidget(self.apply); box.addLayout(row)
@@ -273,8 +284,14 @@ class OrderDialog(QDialog):
         if not hasattr(self, 'apply'):
             return
         self.proposal = None
+        self.original_plan, self.shifts = None, {}
+        self.match_keys.setChecked(False)
+        self.match_keys.setEnabled(False)
+        self.match_keys.setText('Try small pitch changes to improve key matches')
+        self.details.clear()
         self.order_index = -1
-        self.apply.setEnabled(False); self.listen.setEnabled(False)
+        self.apply.setEnabled(False)
+        self.refresh_listen()
         self.order_group.setExclusive(False)
         for row in self.order_rows:
             row.select.setChecked(False); row.hide()
@@ -296,6 +313,7 @@ class OrderDialog(QDialog):
         self.busy = busy
         for widget in (self.controls, self.songs, self.order, self.generate): widget.setEnabled(not busy)
         self.apply.setEnabled(not busy and self.proposal is not None)
+        self.match_keys.setEnabled(not busy and bool(self.shifts))
         self.back.setText('Stop and close' if busy else self.back_label)
         self.refresh_listen()
 
@@ -311,8 +329,29 @@ class OrderDialog(QDialog):
             self.set_busy(False)
             if self.closing_after_job:
                 super(OrderDialog, self).reject(); return
-            self.proposal = proposal; self.show_proposal(); self.set_busy(False)
+            self.original_plan = proposal
+            self.shifts = harmonic_plan(proposal['draft'], self.max_shift)
+            count = len(self.shifts)
+            self.match_keys.setText(
+                f'Try key changes on {count} {"song" if count == 1 else "songs"} (up to ±{self.max_shift} st)'
+                if count else 'No small pitch change improves these matches' if self.max_shift
+                else 'Pitch suggestions are off in Mix review')
+            self.refresh_pitch()
+            self.set_busy(False)
         self.cancel = self.start_job(work, finished, cancellable=True, failed_callback=self.failed, progress_callback=self.status.setText)
+
+    def refresh_pitch(self):
+        if not self.original_plan:
+            return
+        self.proposal = self.original_plan
+        if self.match_keys.isChecked() and self.shifts:
+            draft = copy.deepcopy(self.original_plan['draft'])
+            for clip in draft.clips:
+                if clip.id in self.shifts:
+                    clip.semitones, clip.transpose = self.shifts[clip.id], True
+            self.proposal = dict(self.original_plan, draft=draft, transitions=[
+                transition_harmony(draft, i) for i in range(1, len(draft.clips))])
+        self.show_proposal()
 
     def show_proposal(self):
         proposal = self.proposal; draft = proposal['draft']
@@ -327,7 +366,11 @@ class OrderDialog(QDialog):
             info = proposal['energy'][clip.id]
             energy = (f'{"Your energy" if info["origin"] == "manual" else "Estimated energy"} {round(info["value"])}/5'
                       if info['value'] is not None else 'Energy unknown')
-            choice.detail.setText(f'From position {old[clip.id]} · {energy}\n' + (labels[advice['state']] if advice else 'Opening song'))
+            source = display_key(draft.tracks[clip.track_id].key)
+            key = display_key(djmix.transpose(parsed_key(source), clip.shift))
+            pitch = f'{source} → {key} ({clip.shift:+d} st)' if clip.shift and source else key
+            fit = labels[advice['state']] if advice else 'Opening song'
+            choice.detail.setText(f'From position {old[clip.id]} · {energy}\n' + (f'{pitch} · {fit}' if pitch else fit))
             choice.select.setAccessibleName(f'Select song {row + 1}: {name}')
             choice.select.setToolTip(advice['reason'] if advice else 'First song; no incoming blend.')
             choice.select.setAccessibleDescription(choice.select.toolTip())
@@ -345,10 +388,16 @@ class OrderDialog(QDialog):
         text.append(f'Energy: {proposal["rated"]} personal ratings, {proposal["estimated"]} audio estimates, {unknown} unknown. '
                     'Estimates describe audio activity; listen to judge the feel. Key labels and source tempos also guide the order.')
         text.extend(proposal['label_changes'])
-        text.append('Cues, tempo, pitch and overlap lengths stay as set. Listen to the new neighbors before keeping the order.')
+        if self.match_keys.isChecked() and self.shifts:
+            text.insert(1, 'Pitch changes in this draft — ' + ', '.join(
+                f'{draft.tracks[c.track_id].name} {c.shift:+d} st' for c in draft.clips if c.id in self.shifts))
+        else:
+            text.append('Pitch stays as set. Listen to the new neighbors before keeping the order.')
         self.details.setPlainText('\n'.join(text))
-        self.order_rows[1].select.setChecked(True)
+        index = self.order_index if 0 <= self.order_index < len(draft.clips) else 1
+        self.order_rows[index].select.setChecked(True)
         self.status.setText('Draft ready. Select a song to hear its incoming blend, or apply this plan.')
+        self.refresh_listen()
 
     def select_proposal(self, index):
         self.order_index = index
@@ -358,6 +407,13 @@ class OrderDialog(QDialog):
         row = self.order_index
         self.listen.setEnabled(not self.busy and self.proposal is not None and row > 0)
         self.listen.setText(f'Listen to {row} → {row + 1}' if row > 0 else 'Select an incoming song')
+        primary = self.listen if self.proposal is not None else self.generate
+        for button in (self.generate, self.listen):
+            role = 'primary' if button is primary else 'normal'
+            if button.property('role') != role:
+                button.setProperty('role', role)
+                button.style().unpolish(button)
+                button.style().polish(button)
 
     def preview(self):
         index = self.order_index

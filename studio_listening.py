@@ -5,11 +5,12 @@ from PySide6.QtCore import Qt, QSignalBlocker, QUrl, Signal
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout
 
-from studio_widgets import clock
+from studio_widgets import clock, ElidedLabel
 
 
 class SourceAudition(QFrame):
     aboutToPlay = Signal()
+    positionChanged = Signal(int)
     failed = Signal(str)
 
     def __init__(self, parent=None):
@@ -23,8 +24,7 @@ class SourceAudition(QFrame):
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(4)
-        self.description = QLabel("Select a song to listen before adding it.")
-        self.description.setWordWrap(True)
+        self.description = ElidedLabel("Select a song to listen before adding it.")
         self.description.setProperty("role", "small")
         box.addWidget(self.description)
         row = QHBoxLayout()
@@ -71,7 +71,7 @@ class SourceAudition(QFrame):
         if signature != old:
             self.stop()
             self.player.setSource(QUrl())
-        self.description.setText(track.name if track else "Select a song to listen before adding it.")
+        self.description.set_text(track.name if track else "Select a song to listen before adding it.")
         self.description.setToolTip(track.name if track else "")
         with QSignalBlocker(self.seek):
             self.seek.setRange(0, round(track.duration * 1000) if track else 0)
@@ -135,6 +135,7 @@ class SourceAudition(QFrame):
                 self.seek.setValue(milliseconds)
         duration = self.track.duration if self.track else 0
         self.position.setText(f"{clock(milliseconds / 1000)} / {clock(duration)} · Original audio")
+        self.positionChanged.emit(milliseconds)
 
     def stop(self):
         self.pending_play = False

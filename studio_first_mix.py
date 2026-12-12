@@ -5,7 +5,7 @@ import copy
 import math
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtMultimedia import QMediaDevices
 from PySide6.QtWidgets import (QCheckBox, QDialog, QDoubleSpinBox, QFileDialog, QHBoxLayout,
@@ -66,6 +66,9 @@ class FirstMixGuide(QDialog):
         self.host = host
         self.revision = host.revision
         self.tracks = copy.deepcopy(host.session.tracks)
+        initial = [i for i in host.library.selected_ids() if i in self.tracks]
+        self.tracks = {i: self.tracks[i] for i in initial} | self.tracks
+        self.manual_tempo = False
         self.edited_bpms, self.rows = {}, {}
         self.busy = self.closing_after_job = self.created = False
         self.cancel = self.planner = None
@@ -98,6 +101,7 @@ class FirstMixGuide(QDialog):
         self.audition.failed.connect(self.status.setText)
         self.finished.connect(lambda _: self.audition.stop())
         self.refresh_songs(); self.refresh_output(); self.update_step()
+        self.check_songs(initial)
         for button in self.findChildren(QPushButton):
             button.setMinimumHeight(30); button.setAutoDefault(False)
         for widget in self.findChildren(QWidget):
@@ -124,7 +128,15 @@ class FirstMixGuide(QDialog):
         self.filter = QLineEdit(); self.filter.setPlaceholderText('Find a song'); self.filter.setAccessibleName('Find a song in the guide')
         self.filter.setToolTip('Filter by song name. Songs you already checked stay selected when hidden by this filter.')
         self.filter.textChanged.connect(self.filter_songs); row.addWidget(self.filter, 1); box.addLayout(row)
-        self.count = text(''); box.addWidget(self.count)
+        choices = QHBoxLayout()
+        self.count = text(''); choices.addWidget(self.count, 1)
+        self.select_visible = QPushButton('Select visible')
+        self.select_visible.setToolTip('Include every available song shown by this search. Hidden selections stay checked.')
+        self.select_visible.clicked.connect(lambda: self.check_songs(i for i, row in self.rows.items() if not row[0].isHidden()))
+        self.clear_selection = QPushButton('Clear selection')
+        self.clear_selection.setToolTip('Uncheck all songs in this draft, including hidden search results.')
+        self.clear_selection.clicked.connect(lambda: self.check_songs(self.rows, False))
+        choices.addWidget(self.select_visible); choices.addWidget(self.clear_selection); box.addLayout(choices)
         scroll = QScrollArea(); scroll.setWidgetResizable(True)
         self.song_fields = QWidget(); self.song_box = QVBoxLayout(self.song_fields); self.song_box.setContentsMargins(4, 4, 4, 4)
         self.song_box.addStretch(); scroll.setWidget(self.song_fields); box.addWidget(scroll, 1)
@@ -163,18 +175,32 @@ class FirstMixGuide(QDialog):
             for button, action in ((bpm, 'Edit source BPM for '), (listen, 'Listen to ')):
                 button.setAccessibleName(action + track.name)
             listen.setEnabled(available); bpm.setEnabled(available)
-        self.filter_songs(); self.selection_changed()
+        self.filter_songs()
 
     def filter_songs(self, *_):
         query = self.filter.text().casefold().strip()
         for identity, row in self.rows.items(): row[0].setVisible(query in self.tracks[identity].name.casefold())
+        self.selection_changed()
+
+    def check_songs(self, identities, checked=True):
+        for identity in identities:
+            chosen = self.rows[identity][1]
+            with QSignalBlocker(chosen):
+                chosen.setChecked(checked and chosen.isEnabled())
+        self.selection_changed()
 
     def selected(self):
         return [identity for identity, row in self.rows.items() if row[1].isChecked()]
 
     def selection_changed(self, *_):
-        self.count.setText(f'{len(self.selected())} songs selected · {len(self.tracks)} in the library')
-        if hasattr(self, 'next_button'): self.next_button.setEnabled(not self.busy and len(self.selected()) >= 2)
+        chosen = self.selected()
+        hidden = sum(self.rows[i][0].isHidden() for i in chosen)
+        self.count.setText(f'{len(chosen)} selected · {len(self.tracks)} in the library' +
+                           (f' · {hidden} hidden by search' if hidden else ''))
+        self.clear_selection.setEnabled(bool(chosen))
+        self.select_visible.setEnabled(any(not field.isHidden() and box.isEnabled() and not box.isChecked()
+                                          for field, box, *_ in self.rows.values()))
+        if hasattr(self, 'next_button'): self.next_button.setEnabled(not self.busy and len(chosen) >= 2)
 
     def enter_bpm(self, identity):
         track = self.tracks[identity]
@@ -219,10 +245,13 @@ class FirstMixGuide(QDialog):
         self.set_busy(False)
         if self.closing_after_job:
             super().reject(); return
+        added = self.host.session.tracks.keys() - self.tracks.keys()
         self.tracks = copy.deepcopy(self.host.session.tracks)
         for identity, bpm in self.edited_bpms.items():
             if identity in self.tracks: self.tracks[identity].bpm = bpm
-        self.refresh_songs(); self.status.setText(message)
+        self.refresh_songs()
+        self.check_songs(added)
+        self.status.setText(message)
 
     def set_busy(self, busy):
         self.busy = busy; self.pages.setEnabled(not busy); self.audition.stop()
@@ -245,9 +274,9 @@ class FirstMixGuide(QDialog):
         self.overlap.setAccessibleName('Starting overlap length in bars')
         self.overlap.setToolTip('One bar is four beats. This is a starting point for all blends; short clips receive a smaller overlap, shown below. Each blend remains editable.')
         row.addWidget(self.overlap); self.overlap_note = text(''); row.addWidget(self.overlap_note, 1); box.addLayout(row)
-        box.addWidget(text('Original keys are kept. The next step suggests an order, lets you choose an opener or closer, and previews individual blends. You can try pitch alternatives in the blend editor afterward.'))
+        box.addWidget(text('The next step suggests an order. Choose an opener or closer, preview each blend and optionally try small pitch changes. Original keys are kept by default.'))
         box.addWidget(text('The draft uses the library’s estimated start/end cues and a bass handoff at each blend. Review the music before exporting.'))
-        self.tempo.valueChanged.connect(self.update_settings); self.overlap.valueChanged.connect(self.update_settings)
+        self.tempo.valueChanged.connect(self.tempo_edited); self.overlap.valueChanged.connect(self.update_settings)
         self.pages.addWidget(page)
 
     def draft(self):
@@ -263,12 +292,20 @@ class FirstMixGuide(QDialog):
                                  'If the files moved, close this guide and use File → Reconnect source audio… '
                                  'Your arrangement has not changed.')
 
-    def balance_tempo(self):
+    def tempo_edited(self, *_):
+        self.manual_tempo = True
+        self.update_settings()
+
+    def balance_tempo(self, *, automatic=False):
         try:
             session, _ = self.draft(); advice = tempo_advice(session, self.host.mix_review.tempo_limit.value())
-            if advice.get('available'): self.tempo.setValue(advice['target'])
+            if advice.get('available') and (not automatic or advice['within_preference']):
+                self.manual_tempo = False
+                with QSignalBlocker(self.tempo):
+                    self.tempo.setValue(advice['target'])
             else: self.status.setText(advice['reason'])
         except djmix.MixError as error: self.status.setText(str(error))
+        self.update_settings()
 
     def update_settings(self, *_):
         if self.pages.currentIndex() != 1: return
@@ -278,7 +315,8 @@ class FirstMixGuide(QDialog):
             rows = [f'{self.tracks[i].name}: {self.tracks[i].bpm:.1f} → {session.target_bpm:g} BPM ({(session.target_bpm / self.tracks[i].bpm - 1) * 100:+.1f}%)'
                     for i in self.selected()]
             self.changes.setPlainText('\n'.join(rows + notes))
-            self.overlap_note.setText(f'{self.overlap.value() * 240 / session.target_bpm:.1f} seconds · individual blends stay editable')
+            length = clock(layout(session)[-1]['end'] / djmix.SR)
+            self.overlap_note.setText(f'{self.overlap.value() * 240 / session.target_bpm:.1f} s per blend · {len(session.clips)} songs · about {length} in this order')
             self.next_button.setEnabled(True); self.status.setText('Review these settings, then hear a draft before applying it.')
         except djmix.MixError as error:
             self.status.setText(str(error)); self.next_button.setEnabled(False)
@@ -300,24 +338,26 @@ class FirstMixGuide(QDialog):
         except djmix.MixError as error:
             self.status.setText(str(error)); return
         if self.pages.currentIndex() == 0:
-            self.pages.setCurrentIndex(1); self.update_step(); self.balance_tempo(); self.update_settings(); return
+            self.pages.setCurrentIndex(1); self.update_step()
+            if self.manual_tempo: self.update_settings()
+            else: self.balance_tempo(automatic=True)
+            return
         try: session, notes = self.draft()
         except djmix.MixError as error: self.status.setText(str(error)); return
         self.step.setText('Step 3 of 4 · Review and listen to the draft')
         count = len(self.host.session.clips)
         notice = (f'Apply will replace the current {count}-song arrangement. One Undo restores it. '
                   if count else 'Apply creates the arrangement. One Undo restores the empty mix. ')
-        notice += ('This draft uses library cues and original keys, not edits from the existing arrangement. '
-                   'Imported songs stay in the library.')
+        notice += 'This draft starts with library cues and original keys. Imported songs stay in the library.'
         if any(c.protected_moments for c in self.host.session.clips):
             notice += ' Replacing this arrangement also removes its passage protections; use Suggest order in the main window to keep them.'
         if self.host.session.fade_in_bars or self.host.session.fade_out_bars:
             notice += ' This fresh draft has opening and ending fades off; use Start & ending after applying to set them again.'
         self.planner = OrderDialog(session, self.host.bands, self.host.data / 'audio-cache', self.host.output_preference,
                                    self.host.volume.value() / 100, self.host.job, self.apply_plan, self,
-                                   new_mix=True, review_notice=notice)
+                                   new_mix=True, review_notice=notice, max_shift=self.host.mix_review.pitch_limit.value())
         self.planner.apply.setText('Replace arrangement' if count else 'Create mix')
-        self.planner.apply.setToolTip('Apply the reviewed songs, tempo, library cues, overlaps and planning preferences as one Undo action. Existing clip edits are replaced.')
+        self.planner.apply.setToolTip('Apply the reviewed songs, tempo, pitch choices, library cues, overlaps and planning preferences as one Undo action. Existing clip edits are replaced.')
         self.planner.apply.setAccessibleDescription(self.planner.apply.toolTip())
         def finished(_):
             self.planner = None

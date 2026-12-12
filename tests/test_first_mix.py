@@ -89,6 +89,49 @@ class GuideTests(unittest.TestCase):
         for identity in ('0', '1'): guide.rows[identity][1].click()
         return guide
 
+    def test_selection_carries_over_and_back_keeps_typed_tempo(self):
+        w = self.w
+        w.library.select_ids(['1', '2'])
+        w.start_mix_guide()
+        guide = w.guide_dialog
+        self.assertEqual(guide.selected(), ['1', '2'])
+        guide.filter.setText('Song 0')
+        guide.select_visible.click()
+        self.assertEqual(guide.selected(), ['1', '2', '0'])
+        self.assertIn('2 hidden', guide.count.text())
+        guide.next_step()
+        guide.tempo.setValue(125.4)
+        guide.back_to_songs()
+        guide.next_step()
+        self.assertEqual(guide.tempo.value(), 125.4)
+        guide.balance.click()
+        self.assertNotEqual(guide.tempo.value(), 125.4)
+        guide.back_to_songs()
+        guide.clear_selection.click()
+        self.assertEqual(guide.selected(), [])
+        self.assertFalse(guide.next_button.isEnabled())
+        self.assertEqual(w.history, [])
+
+    def test_try_harmonic_changes_is_a_reversible_draft(self):
+        self.w.session.tracks['1'].key = 'C# minor'
+        before = copy.deepcopy(self.w.session.to_dict())
+        planner = self.review(self.open_guide())
+        self.assertTrue(planner.match_keys.isEnabled())
+        self.assertFalse(planner.match_keys.isChecked())
+        with patch.object(planner, 'start_job') as job:
+            planner.match_keys.click()
+            self.assertEqual(planner.proposal['draft'].clips[1].shift, -1)
+            self.assertIn('-1 st', planner.order_rows[1].detail.text())
+            planner.match_keys.click()
+            self.assertEqual(planner.proposal['draft'].clips[1].shift, 0)
+            planner.match_keys.click()
+            job.assert_not_called()
+        self.assertEqual(self.w.session.to_dict(), before)
+        planner.commit()
+        self.assertEqual(self.w.session.clips[1].shift, -1)
+        self.w.undo()
+        self.assertEqual(self.w.session.to_dict(), before)
+
     def review(self, guide):
         guide.next_step(); guide.next_step(); self.app.processEvents()
         self.assertIsNotNone(guide.planner.proposal)

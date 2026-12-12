@@ -1,4 +1,4 @@
-"""Dedicated two-song blend editor view for DJ Studio.
+"""Dedicated two-song blend editor view for BeatStitch.
 
 Shows the outgoing and incoming songs as two aligned waveform lanes over one
 preview interval, with a shared cue-based beat grid anchored on the incoming
@@ -84,10 +84,13 @@ class TransitionView(QWidget):
     _RULER = 40
     _LABEL = 20
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, editable=True):
         super().__init__(parent)
+        self.editable = editable
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setAccessibleName("Transition blend editor")
+        self.setAccessibleName("Transition blend editor" if editable else "Blend preview")
+        if not editable:
+            self.setToolTip("Click to seek. The curves show how the two songs fade together.")
         self.setAccessibleDescription("Two-song blend editor. No transition loaded.")
         self.setMouseTracking(True)
         self._fade_clip = None
@@ -299,7 +302,7 @@ class TransitionView(QWidget):
             painter.drawRect(QRectF(self._x(lo), wave.top(), self._x(hi) - self._x(lo), wave.height()))
 
     def fade_handles(self):
-        if self._fade_clip is None: return []
+        if not self.editable or self._fade_clip is None: return []
         result = []
         for lane, (_, wave) in zip(self._lanes, self._lane_rects()):
             incoming = lane['role'] == 'In'
@@ -418,6 +421,9 @@ class TransitionView(QWidget):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        if not self.editable:
+            super().mouseMoveEvent(event)
+            return
         if self._fade_drag is not None:
             incoming, x, original = self._fade_drag
             delta = (self._project(event.position().x()) - self._project(x)) * self._target / 240

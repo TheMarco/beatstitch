@@ -1,4 +1,4 @@
-# BeatStitch 0.1.1 Mac release
+# BeatStitch 0.2.0 Mac release
 
 The release is a native Apple Silicon application for macOS 14 or newer. Keep the
 application archive, matching source companion, checksums and this README together
@@ -33,7 +33,7 @@ Quit an old instance before launching the new one.
 
 ## Rebuild the application
 
-Unpack the application snapshot in the source companion. Use Python 3.13.5 on
+Unpack the application snapshot from the common source archive. Use Python 3.13.5 on
 Apple Silicon and the supplied `requirements-release-macos.txt` for this release's
 Python dependency versions. The credits also identify optional support imports
 collected from this build environment; those may differ in a fresh environment.
@@ -105,7 +105,7 @@ not a warranty of legal clearance for every possible use.
 .venv/bin/python release_source_bundle.py \
   --manifest outputs/release-sources/source-manifest.json \
   --source-root outputs/release-sources \
-  --output 'dist/release/BeatStitch-mac-sources.zip'
+  --output 'dist/release/BeatStitch-0.2.0-common-sources.zip'
 ```
 
 Do not include private songs, audio previews, autosaves, preferences, cache folders,

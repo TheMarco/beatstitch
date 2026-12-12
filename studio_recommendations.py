@@ -129,6 +129,44 @@ def pitch_advice(session, index, max_shift=2):
     return {**base, "suggestion": suggestion, "reason": reason}
 
 
+def harmonic_plan(session, max_shift=2):
+    """Find small optional shifts for a fixed order without sacrificing existing matches.
+
+    Each edge depends only on its two endpoint shifts. Keep the cheapest path to
+    each ending shift and trace it back once, even for long track lists.
+    """
+    if len(session.clips) < 2 or max_shift <= 0:
+        return {}
+    first = session.clips[0]
+    costs = {first.shift: (0, 0, 0)}
+    parents = []
+    for index, clip in enumerate(session.clips[1:], 1):
+        previous = session.clips[index - 1]
+        before = transition_harmony(session, index)['state']
+        # A bypassed manual setting is a choice too. Leave it intact.
+        fixed = clip.transpose or clip.semitones or not _key(session.tracks[clip.track_id].key)
+        choices = (clip.shift,) if fixed else range(-max_shift, max_shift + 1)
+        links, following = {}, {}
+        for shift in choices:
+            for prior, (clashes, distance, edits) in costs.items():
+                state = transition_harmony(session, index, {previous.id: prior, clip.id: shift})['state']
+                if before == 'compatible' and state != 'compatible':
+                    continue
+                cost = (clashes + (state == 'clash'), distance + abs(shift - clip.shift),
+                        edits + (shift != clip.shift))
+                if shift not in following or cost < following[shift]:
+                    links[shift], following[shift] = prior, cost
+        parents.append(links)
+        costs = following
+    result = {}
+    shift = min(costs, key=costs.get)
+    for clip, links in zip(reversed(session.clips[1:]), reversed(parents)):
+        if shift != clip.shift:
+            result[clip.id] = shift
+        shift = links[shift]
+    return result
+
+
 def review_mix(session, preferred_percent=6.0, max_shift=2):
     """A current, actionable report. No single score pretends to rate the music."""
     from studio_guidance import timing_guidance
@@ -139,6 +177,12 @@ def review_mix(session, preferred_percent=6.0, max_shift=2):
     except djmix.MixError as error:
         voices = {}; voice_error = str(error)
     tempo = tempo_advice(session, preferred_percent)
+    from studio_engine import layout
+    from studio_tempo_curve import clip_tempo_range
+    try:
+        positions = layout(session)
+    except djmix.MixError as error:
+        positions, layout_error = None, str(error)
     songs, transitions = [], []
     for index, clip in enumerate(session.clips):
         track = session.tracks[clip.track_id]
@@ -146,12 +190,10 @@ def review_mix(session, preferred_percent=6.0, max_shift=2):
         if not Path(track.path).is_file():
             notes.append(("missing", "Source file is missing. Use Reconnect audio… to choose the original at its new location before listening or exporting."))
         if track.bpm:
-            from studio_tempo_curve import clip_tempo_range
-            try:
-                limits = clip_tempo_range(session, index)
-            except djmix.MixError as error:
-                notes.append(('layout', 'Tempo range cannot be checked yet. ' + str(error)))
+            if positions is None:
+                notes.append(('layout', 'Tempo range cannot be checked yet. ' + layout_error))
             else:
+                limits = clip_tempo_range(session, index, positions)
                 change = max(((bpm / track.bpm - 1) * 100 for bpm in limits), key=abs)
                 if abs(change) > preferred_percent:
                     notes.append(("tempo", f"Tempo changes by up to {change:+.1f}%, beyond your preferred {preferred_percent:g}% limit."))

@@ -1,10 +1,10 @@
 """A compact, outcome-focused song inspector; the host owns all mix edits."""
 import djmix
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QVBoxLayout, QWidget
 
 import studio_theme as T
-from studio_widgets import display_key, parsed_key, tool_button
+from studio_widgets import display_key, parsed_key, tool_button, ElidedLabel
 
 
 class SimpleSong(QFrame):
@@ -16,7 +16,7 @@ class SimpleSong(QFrame):
         self.setProperty('helpTopic', 'workspace')
         box = QVBoxLayout(self); box.setContentsMargins(9, 7, 9, 7); box.setSpacing(5)
         self.position = QLabel('Selected song'); self.position.setProperty('role', 'small'); box.addWidget(self.position)
-        self.name = QLabel(); self.name.setWordWrap(True); self.name.setTextFormat(Qt.TextFormat.PlainText)
+        self.name = ElidedLabel()
         self.name.setStyleSheet('font-size: 14px; font-weight: 600'); box.addWidget(self.name)
         self.metadata = QLabel(); self.metadata.setWordWrap(True); self.metadata.setFont(T.font(13)); box.addWidget(self.metadata)
         self.pitch = QLabel(); self.pitch.setWordWrap(True); box.addWidget(self.pitch)
@@ -42,20 +42,23 @@ class SimpleSong(QFrame):
         self.more = QPushButton('More settings…'); self.more.clicked.connect(host.show_song_settings)
         self.more.setToolTip('Show Advanced controls for this song: exact cues, source BPM and key, manual pitch, and tempo correction. This does not change the sound.')
         actions.addWidget(self.more); box.addLayout(actions)
-        self.extend = QPushButton('Extend drums…'); self.extend.clicked.connect(host.show_loop_extension)
+        self.tools = QPushButton('Song tools')
+        self.tools.setToolTip('Extend the drums or reduce competing vocals and instruments during a blend.')
+        tools = QMenu(self.tools)
+        tools.setToolTipsVisible(True)
+        self.tools.setMenu(tools)
+        self.extend = tools.addAction('Extend drums…'); self.extend.triggered.connect(lambda: host.show_loop_extension())
         self.extend.setProperty('helpTopic', 'drum-loops')
         self.extend.setToolTip('Make a longer intro or outro by repeating complete drum bars. Listen to the repeated passage and neighboring blend before applying an undoable source copy.')
-        box.addWidget(self.extend)
-        self.separate = QPushButton('Reduce competing parts…'); self.separate.clicked.connect(host.show_separation)
+        self.separate = tools.addAction('Reduce competing parts…'); self.separate.triggered.connect(lambda: host.show_separation())
         self.separate.setProperty('helpTopic', 'separation')
         self.separate.setToolTip('Try reducing voices or keeping mostly drums from this song during one blend. Listen before applying; Undo restores the original clip.')
-        box.addWidget(self.separate)
         moves = QHBoxLayout(); moves.setSpacing(4)
         self.earlier = tool_button('arrow-left', 'Move selected song earlier in the mix', lambda: host.nudge(-1))
         self.later = tool_button('arrow-right', 'Move selected song later in the mix', lambda: host.nudge(1))
-        self.remove = QPushButton('Remove song'); self.remove.clicked.connect(host.remove_clip)
+        self.remove = QPushButton('Remove'); self.remove.clicked.connect(host.remove_clip)
         self.remove.setToolTip('Remove this clip from the arrangement. The source stays in the library. Undo restores it.')
-        moves.addWidget(self.earlier); moves.addWidget(self.later); moves.addStretch(); moves.addWidget(self.remove)
+        moves.addWidget(self.earlier); moves.addWidget(self.later); moves.addWidget(self.tools, 1); moves.addWidget(self.remove)
         box.addLayout(moves)
         for button in self.findChildren(QPushButton):
             button.setAutoDefault(False); button.setMinimumHeight(28)
@@ -70,7 +73,7 @@ class SimpleSong(QFrame):
     def update_song(self, track, clip, index):
         host = self.host
         self.position.setText(f'Selected song · {index + 1} of {len(host.session.clips)}')
-        self.name.setText(track.name); self.name.setToolTip(track.name)
+        self.name.set_text(track.name); self.name.setToolTip(track.name)
         key = display_key(track.key) if track.key else 'Key unknown'
         if track.bpm:
             from studio_tempo_curve import clip_tempo_range
@@ -85,6 +88,7 @@ class SimpleSong(QFrame):
         self.pitch.setText(f'Pitch shifted {clip.shift:+d} {unit}' + (f' · {display_key(result)}' if result else '')
                            if clip.shift else 'Keeping the original key')
         self.play_key.refresh(track, clip)
+        self.pitch.setVisible(bool(clip.semitones))
         self.pitch_toggle.setVisible(clip.semitones != 0)
         self.pitch_toggle.setText('Use original key' if clip.transpose else f'Restore {clip.semitones:+d} shift')
         self.pitch_toggle.setToolTip('Turn pitch shifting off, remembering the chosen shift.' if clip.transpose else

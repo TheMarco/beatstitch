@@ -9,7 +9,7 @@ import wave
 from unittest.mock import patch
 import numpy as np
 
-from PySide6.QtCore import QCoreApplication, QEvent, Qt, QUrl
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt, QUrl
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QSignalSpy, QTest
@@ -163,6 +163,58 @@ class ListeningTests(unittest.TestCase):
         self.assertEqual(w.player.loops, QMediaPlayer.Loops.Infinite)
         w.activate_audio(self.record(), 0, True)
         self.assertEqual(w.player.loops, QMediaPlayer.Loops.Once)
+
+    def test_pause_and_resume_same_blend_without_seeking_or_rendering(self):
+        w = self.w
+        w.activate_audio(self.record('transition', 2, 442.5, 30), 442.5, True)
+        w.media_ready(QMediaPlayer.MediaStatus.LoadedMedia)
+        w.player.setPosition(8500)
+        with patch.object(w, 'refresh_audio_outputs'), patch.object(w, 'start_render') as render:
+            w.preview()
+            w.update_play_icon()
+            self.assertEqual(w.preview_btn.text(), 'Resume blend')
+            w.preview()
+            self.assertEqual(w.player.position(), 8500)
+            self.assertEqual(w.player.playbackState(), QMediaPlayer.PlaybackState.PlayingState)
+            render.assert_not_called()
+
+    def test_click_original_waveform_cues_without_modifying_or_starting_mix(self):
+        w = self.w
+        w.library.select_id('a')
+        wave = w.preview_strip
+        wave.setFixedWidth(300)
+        before = w.session.to_dict()
+        QTest.mouseClick(wave, Qt.MouseButton.LeftButton, pos=QPoint(75, 32))
+        w.source_audition.media_ready(QMediaPlayer.MediaStatus.LoadedMedia)
+        self.assertEqual(w.source_audition.player.position(), 60000)
+        self.assertEqual(wave.position_ms, 60000)
+        self.assertEqual(w.source_audition.player.play_count, 0)
+        self.assertEqual(w.session.to_dict(), before)
+        self.assertIsNone(wave.origin)
+
+    def test_export_requires_confirmation_for_existing_implicit_extension(self):
+        w = self.w
+        destination = self.root / 'mix.wav'
+        destination.write_bytes(b'original')
+        with patch('desktop_app.QFileDialog.getSaveFileName', side_effect=[
+                (str(self.root / 'mix'), ''), (str(destination), '')]), patch.object(w, 'start_export') as export:
+            w.choose_export_path('wav', True)
+            export.assert_not_called()
+            self.assertEqual(destination.read_bytes(), b'original')
+            w.notice.actions_row.itemAt(0).widget().click()
+            export.assert_called_once_with(destination, 'wav', True)
+
+    def test_review_before_export_does_not_open_file_picker_or_write_audio(self):
+        from studio_export_ui import ExportDialog
+        def review(dialog):
+            dialog.review.click()
+            return dialog.result()
+        with patch.object(ExportDialog, 'exec', review), patch.object(self.w, 'resume_review') as walk, \
+                patch('desktop_app.QFileDialog.getSaveFileName') as picker, patch.object(self.w, 'start_export') as export:
+            self.w.export_mix()
+        walk.assert_called_once()
+        picker.assert_not_called()
+        export.assert_not_called()
 
     def test_edit_never_plays_stale_mix_and_preserves_cursor(self):
         w = self.w

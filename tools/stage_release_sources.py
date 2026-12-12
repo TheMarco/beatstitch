@@ -25,7 +25,7 @@ def artifact(path,kind):
 # unrelated untracked files must never enter a public source companion.
 # Audio previews, user's songs, caches, weights and private configuration are excluded.
 files=subprocess.run(['git','ls-files','-z'],capture_output=True,check=True,cwd=ROOT).stdout.decode().split('\0')
-files=sorted(set(n for n in files if n and not n.startswith(('assets/branding/','.codex/','.agents/'))))
+files=sorted(set(n for n in files if n and not n.startswith(('assets/branding/','.codex/','.agents/','web/'))))
 files=[n for n in files if (ROOT/n).is_file() and not (ROOT/n).is_symlink()]
 files=[n for n in files if not (n.startswith(('assets/demo/','assets/lessons/')) and n.endswith(('.wav','.mp3','.flac')))]
 snapshot=inputs/'beatstitch-source.tar.gz'
@@ -57,7 +57,7 @@ shutil.copyfile(ROOT/'outputs/spleeter-research/spleeter-2.4.2.tar.gz',inputs/'s
 shutil.copyfile(ROOT/'vendor/spleeter/LICENSE',inputs/'SPLEETER-LICENSE')
 shutil.copyfile(ROOT/'vendor/spleeter/ABOUT.txt',inputs/'SPLEETER-MODEL-PROVENANCE.txt')
 components.append(dict(id='spleeter',version='2.4.2 / model v1.4.0',license='MIT code and pretrained weights',source_url='https://github.com/deezer/spleeter',artifacts=[artifact(inputs/'spleeter-2.4.2.tar.gz','source_archive'),artifact(inputs/'SPLEETER-LICENSE','license'),artifact(inputs/'SPLEETER-MODEL-PROVENANCE.txt','build_recipe'),artifact(inputs/'download_separation_model.py','build_recipe'),artifact(inputs/'studio_spleeter_checkpoint.py','build_recipe')]))
-components.append(dict(id='beatstitch',version=VERSION,license='GPL-3.0-or-later; third-party notices apply separately',source_url='https://github.com/TheMarco/dj-studio',artifacts=[artifact(snapshot,'source_archive'),artifact(inputs/'LICENSE','license'),artifact(inputs/'LICENSE_NOTICE.txt','license'),artifact(inputs/'README.md','build_recipe'),artifact(inputs/'REBUILD.txt','build_recipe'),artifact(inputs/'build_desktop.py','build_recipe'),artifact(input_manifest,'build_recipe')]))
+components.append(dict(id='beatstitch',version=VERSION,license='GPL-3.0-or-later; third-party notices apply separately',source_url=f'https://github.com/TheMarco/beatstitch/tree/v{VERSION}',artifacts=[artifact(snapshot,'source_archive'),artifact(inputs/'LICENSE','license'),artifact(inputs/'LICENSE_NOTICE.txt','license'),artifact(inputs/'README.md','build_recipe'),artifact(inputs/'REBUILD.txt','build_recipe'),artifact(inputs/'build_desktop.py','build_recipe'),artifact(input_manifest,'build_recipe')]))
 # Exact source, patch and scripts for the locally modified Qt Cocoa binary.
 patch_folder=inputs/'qt-cocoa';patch_folder.mkdir(exist_ok=True)
 for name in ('README.md','manifest.json','upstream.patch','CMakeLists.txt'):

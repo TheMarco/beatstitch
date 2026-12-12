@@ -1,4 +1,4 @@
-"""Visual system for DJ Studio: palette, type, stylesheet and drawn icons.
+"""Visual system for BeatStitch: palette, type, stylesheet and drawn icons.
 
 The interface follows the conventions of arrangement-based DAWs such as Ableton
 Live: flat gray panels separated by dark gutters, compact controls, value boxes
@@ -17,28 +17,28 @@ from PySide6.QtGui import (QColor, QFont, QFontDatabase, QIcon, QPainter, QPaint
                            QPen, QPixmap)
 
 # Surfaces. Gutters sit between panels; fields are the darkest insets.
-GUTTER = "#0E0E0E"
-BASE = "#212121"
-TITLE = "#2A2A2A"
-LANE = "#1A1A1A"
-LANE_ALT = "#1E1E1E"
-FIELD = "#141414"
+GUTTER = "#0D0E12"
+BASE = "#1A1C23"
+TITLE = "#22252E"
+LANE = "#14161C"
+LANE_ALT = "#181B22"
+FIELD = "#101216"
 INK = LANE
-RAISED = "#343434"
-HOVER = "#3E3E3E"
-PRESSED = "#4A4A4A"
-LINE = "#2C2C2C"
-LINE_STRONG = "#454545"
-EDGE_HOVER = "#5A5A5A"
+RAISED = "#30343F"
+HOVER = "#404554"
+PRESSED = "#494F61"
+LINE = "#292D37"
+LINE_STRONG = "#434955"
+EDGE_HOVER = "#737B8C"
 
-TEXT = "#DCDCDC"
-TEXT_2 = "#BFBFBF"
-TEXT_3 = "#B8B8B8"
-DISABLED_TEXT = "#737373"
+TEXT = "#F2F3F7"
+TEXT_2 = "#CCD0DC"
+TEXT_3 = "#ACB3C3"
+DISABLED_TEXT = "#848A9A"
 
-ACCENT = "#FFA234"
-ACCENT_HOVER = "#FFB65E"
-ACCENT_PRESSED = "#E88E22"
+ACCENT = "#FFAA43"
+ACCENT_HOVER = "#FFC172"
+ACCENT_PRESSED = "#ED9326"
 ON_ACCENT = "#1A1206"
 PLAYING = "#5FD36B"
 
@@ -51,13 +51,13 @@ BANDS = (LOW, MID, HIGH)
 GOOD = "#6FD08C"
 BAD = "#FF6B5E"
 BAD_TEXT = "#FFA99F"
-SELECTION = "#3D4A60"
+SELECTION = "#404061"
 
 # One color per song, stable across sessions. Light, saturated, readable with dark text.
 CLIP_COLORS = ("#FF8F8F", "#FFB35C", "#E9D45D", "#A8DF5E", "#5ED8A2", "#5CCBEA", "#8FA2FF", "#CF8FFF",
                "#FF8FC8", "#C9B38A")
 
-SIZE_SMALL, SIZE_META, SIZE_BODY, SIZE_HEADING, SIZE_TITLE, SIZE_READOUT = 11, 11, 12, 13, 15, 16
+SIZE_SMALL, SIZE_META, SIZE_BODY, SIZE_HEADING, SIZE_TITLE, SIZE_READOUT = 12, 12, 13, 14, 17, 16
 
 # Barlow (SIL Open Font License, see assets/fonts/OFL.txt): a DIN-style grotesque,
 # the lettering of mixer panels and rack gear. The platform face is the fallback.
@@ -177,6 +177,10 @@ def _draw(name, painter, ink):
             p.drawPolyline([QPointF(9.5, 6.5), QPointF(15, 12), QPointF(9.5, 17.5)])
         else:
             p.drawPolyline([QPointF(6.5, 9.5), QPointF(12, 15), QPointF(17.5, 9.5)])
+    elif name == "sidebar":
+        _pen(p, ink)
+        p.drawRoundedRect(QRectF(3, 4, 18, 16), 2, 2)
+        p.drawLine(QPointF(9, 4), QPointF(9, 20))
     elif name == "search":
         _pen(p, ink)
         p.drawEllipse(QPointF(10.5, 10.5), 5.5, 5.5)
@@ -230,6 +234,16 @@ def _draw(name, painter, ink):
         p.drawLine(QPointF(5, 7), QPointF(19, 7))
         p.drawPolyline([QPointF(9.5, 7), QPointF(9.5, 4.8), QPointF(14.5, 4.8), QPointF(14.5, 7)])
         path = QPainterPath(QPointF(6.8, 7)); path.lineTo(7.8, 19); path.lineTo(16.2, 19); path.lineTo(17.2, 7)
+        p.drawPath(path)
+    elif name in ("undo", "redo"):
+        if name == "redo":
+            p.translate(24, 0)
+            p.scale(-1, 1)
+        _pen(p, ink, 2)
+        p.drawPolyline([QPointF(9, 4), QPointF(4, 9), QPointF(9, 14)])
+        path = QPainterPath(QPointF(4, 9))
+        path.lineTo(14, 9)
+        path.cubicTo(19, 9, 20, 12, 20, 18)
         p.drawPath(path)
     elif name == "order":
         _pen(p, ink, 1.6)
@@ -307,7 +321,7 @@ QLineEdit:disabled, QTextEdit:disabled, QPlainTextEdit:disabled, QComboBox:disab
 QLabel {{ background: transparent; }}
 QLabel[role="title"] {{ font-size: {SIZE_TITLE}px; font-weight: 600; }}
 QLabel[role="heading"] {{ font-size: {SIZE_HEADING}px; font-weight: 600; }}
-QLabel[role="boxTitle"] {{ font-size: 12px; font-weight: 600; color: {TEXT_2}; }}
+QLabel[role="boxTitle"] {{ font-size: 13px; font-weight: 600; color: {TEXT}; }}
 QLabel[role="section"] {{ font-weight: 600; color: {TEXT}; }}
 QLabel[role="secondary"] {{ color: {TEXT_2}; }}
 QLabel[role="small"] {{ color: {TEXT_2}; font-size: {SIZE_SMALL}px; }}
@@ -318,7 +332,11 @@ QLabel[role="lcd"] {{ background: {FIELD}; border: 1px solid {LINE_STRONG}; bord
                       font-size: 15px; font-weight: 500; }}
 
 QFrame#panel {{ background: {BASE}; border-radius: 4px; }}
-QFrame#controlBar {{ background: {BASE}; border-radius: 4px; }}
+QFrame#controlBar, QFrame#reviewStrip {{ background: {TITLE}; border-radius: 5px; }}
+QTabWidget::pane {{ border: 0; background: {BASE}; }}
+QTabBar::tab {{ background: {GUTTER}; color: {TEXT_3}; padding: 7px 12px; border-bottom: 2px solid transparent; }}
+QTabBar::tab:hover {{ color: {TEXT}; background: {TITLE}; }}
+QTabBar::tab:selected {{ background: {BASE}; border-bottom-color: {ACCENT}; color: {TEXT}; font-weight: 600; }}
 QFrame#statusBar {{ background: {GUTTER}; }}
 QFrame#box {{ background: {TITLE}; border-radius: 3px; }}
 QFrame#boxTitle {{ background: {RAISED}; border-top-left-radius: 3px; border-top-right-radius: 3px; }}
@@ -326,12 +344,12 @@ QFrame#divider {{ background: {LINE}; max-height: 1px; min-height: 1px; border: 
 QFrame#notice {{ background: {TITLE}; border: 1px solid {LINE_STRONG}; border-radius: 3px; }}
 QFrame#notice[tone="error"] {{ border-color: {BAD}; }}
 
-QPushButton {{ background: {RAISED}; color: {TEXT}; border: 1px solid {GUTTER}; border-radius: 2px;
-              padding: 3px 9px; font-size: 12px; min-height: 16px; }}
+QPushButton {{ background: {RAISED}; color: {TEXT}; border: 1px solid {LINE_STRONG}; border-radius: 4px;
+              padding: 4px 8px; font-size: 13px; min-height: 16px; }}
 QPushButton:hover {{ background: {HOVER}; }}
 QPushButton:pressed {{ background: {PRESSED}; }}
 QPushButton:focus {{ border-color: {ACCENT}; }}
-QPushButton:disabled {{ color: {DISABLED_TEXT}; background: {TITLE}; }}
+QPushButton:disabled {{ color: {DISABLED_TEXT}; background: {BASE}; border-color: {LINE}; }}
 QPushButton:checked {{ background: {ACCENT}; color: {ON_ACCENT}; border-color: {ACCENT_PRESSED}; }}
 QPushButton:checked:hover {{ background: {ACCENT_HOVER}; }}
 QPushButton:checked:disabled {{ background: #6B532F; color: #2A2116; }}
@@ -354,13 +372,16 @@ QToolButton[role="transport"] {{ background: {RAISED}; border: 1px solid {GUTTER
 QToolButton[role="transport"]:hover {{ background: {HOVER}; }}
 QToolButton[role="transport"]:checked {{ background: {RAISED}; }}
 QToolButton::menu-indicator {{ image: none; width: 0; }}
+QPushButton[role="ghost"]:focus, QToolButton[role="transport"]:focus, QTableView:focus {{ border: 1px solid {ACCENT}; }}
+QPushButton[role="primary"]:focus, QPushButton:checked:focus {{ border: 2px solid {TEXT}; padding: 3px 7px; }}
+QSlider::handle:horizontal:focus {{ background: {ACCENT}; }}
 
 QLineEdit {{ background: {FIELD}; border: 1px solid {LINE_STRONG}; border-radius: 2px; padding: 3px 6px;
-            selection-background-color: {SELECTION}; font-size: 12px; }}
+            selection-background-color: {SELECTION}; font-size: 13px; }}
 QLineEdit:focus {{ border-color: {ACCENT}; }}
 
 QComboBox {{ background: {FIELD}; border: 1px solid {LINE_STRONG}; border-radius: 2px; padding: 2px 22px 2px 6px;
-            min-height: 16px; font-size: 12px; }}
+            min-height: 17px; font-size: 13px; }}
 QComboBox:hover {{ border-color: {EDGE_HOVER}; }}
 QComboBox:focus {{ border-color: {ACCENT}; }}
 QComboBox:disabled {{ color: {DISABLED_TEXT}; border-color: {LINE}; }}
@@ -372,6 +393,10 @@ QComboBox QAbstractItemView {{ background: {TITLE}; border: 1px solid {LINE_STRO
 QCheckBox {{ spacing: 6px; }}
 QCheckBox::indicator {{ width: 13px; height: 13px; border: 1px solid {LINE_STRONG}; border-radius: 2px; background: {FIELD}; }}
 QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; image: url("{check}"); }}
+QRadioButton {{ spacing: 7px; }}
+QRadioButton::indicator {{ width: 13px; height: 13px; border: 1px solid {EDGE_HOVER}; border-radius: 7px; background: {FIELD}; }}
+QRadioButton::indicator:checked {{ background: {ACCENT}; border: 3px solid {FIELD}; width: 9px; height: 9px; }}
+QCheckBox::indicator:focus, QRadioButton::indicator:focus {{ border-color: {TEXT}; }}
 
 QSlider::groove:horizontal {{ height: 3px; background: {FIELD}; border: 1px solid {LINE_STRONG}; }}
 QSlider::sub-page:horizontal {{ background: {TEXT_2}; }}
@@ -380,18 +405,19 @@ QSlider::handle:horizontal {{ width: 8px; height: 14px; margin: -6px 0; border-r
 QScrollArea {{ background: transparent; border: 0; }}
 QScrollBar:horizontal {{ height: 9px; background: {LANE}; margin: 0; }}
 QScrollBar:vertical {{ width: 9px; background: {BASE}; margin: 0; }}
-QScrollBar::handle {{ background: {LINE_STRONG}; border-radius: 2px; min-width: 28px; min-height: 28px; margin: 2px; }}
+QScrollBar::handle {{ background: {EDGE_HOVER}; border-radius: 3px; min-width: 28px; min-height: 28px; margin: 1px; }}
 QScrollBar::handle:hover {{ background: {EDGE_HOVER}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 
-QTableView {{ background: {BASE}; border: 0; outline: 0; gridline-color: transparent;
+QTableView {{ background: {BASE}; border: 1px solid transparent; outline: 0; gridline-color: transparent;
              selection-background-color: {SELECTION}; selection-color: {TEXT}; }}
 QHeaderView {{ background: {TITLE}; border: 0; }}
 QHeaderView::section {{ background: {TITLE}; color: {TEXT_2}; border: 0; border-right: 1px solid {BASE};
-                       padding: 3px 6px; font-size: 11px; font-weight: 600; }}
+                       padding: 3px 6px; font-size: 12px; font-weight: 600; }}
 QHeaderView::section:hover {{ color: {TEXT}; }}
 QSplitter::handle {{ background: {GUTTER}; }}
+QSplitter::handle:hover {{ background: {EDGE_HOVER}; }}
 
 QProgressBar {{ background: {FIELD}; border: 0; max-height: 3px; min-height: 3px; }}
 QProgressBar::chunk {{ background: {ACCENT}; }}

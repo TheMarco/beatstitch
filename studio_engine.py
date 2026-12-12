@@ -301,13 +301,17 @@ def layout(session: Session, *, check_protection=True) -> list[dict]:
     return result
 
 
-def preview_range(session: Session, index: int):
-    positions = layout(session)
+def preview_range(session: Session, index: int, positions=None):
+    """Four bars of context on either side, stopping before any other blend."""
+    if positions is None:
+        positions = layout(session)
     if index < 1 or index >= len(positions):
         raise djmix.MixError("Select an incoming track to preview its blend.")
-    position = positions[index]
+    outgoing, incoming = positions[index - 1:index + 1]
     context = round(4 * 240 / session.target_bpm * djmix.SR)
-    return max(0, position["start"] - context), min(positions[-1]["end"], position["start"] + position["incoming"] + context)
+    left = outgoing["start"] + outgoing["incoming"]
+    right = positions[index + 1]["start"] if index + 1 < len(positions) else incoming["end"]
+    return max(left, incoming["start"] - context), min(right, outgoing["end"] + context)
 
 
 def overlap_limit(session: Session, index: int, positions=None):
